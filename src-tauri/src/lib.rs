@@ -52,11 +52,11 @@ fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow) {
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
         const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
         const DWMWCP_ROUND: u32 = 2;
-        const DWMSBT_TRANSIENTWINDOW: u32 = 3;
+        const DWMSBT_MAINWINDOW: u32 = 2;
 
         let dark: u32 = 1;
         let corner: u32 = DWMWCP_ROUND;
-        let backdrop: u32 = DWMSBT_TRANSIENTWINDOW;
+        let backdrop: u32 = DWMSBT_MAINWINDOW;
         let margins = MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
@@ -83,8 +83,8 @@ fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow) {
                 &backdrop as *const _ as _,
                 std::mem::size_of::<u32>() as u32,
             );
-            if hr != 0 && window_vibrancy::apply_acrylic(window, Some((47, 48, 48, 45))).is_err() {
-                let _ = window_vibrancy::apply_mica(window, Some(true));
+            if hr != 0 && window_vibrancy::apply_mica(window, Some(true)).is_err() {
+                let _ = window_vibrancy::apply_blur(window, Some((32, 33, 38, 120)));
             }
             let _ = SetWindowPos(
                 hwnd.0,

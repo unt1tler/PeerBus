@@ -307,7 +307,7 @@ export default function App() {
           : "Rooms";
 
   return (
-    <div className="relative h-screen w-screen flex overflow-hidden bg-[#24252a]/45 text-zinc-100 select-none font-normal">
+    <div className="relative h-screen w-screen flex overflow-hidden bg-[#1f2024]/30 text-zinc-100 select-none font-normal">
       <div
         onMouseDown={() => void appWindow.startResizeDragging("West")}
         className="fixed left-0 top-1 bottom-1 w-1 z-50 cursor-ew-resize"
