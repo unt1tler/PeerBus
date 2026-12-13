@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppStateSnapshot } from "./types";
+import type { AppSettings, AppStateSnapshot } from "./types";
 
 export const api = {
   getAppState: () => invoke<AppStateSnapshot>("get_app_state"),
@@ -7,18 +7,10 @@ export const api = {
   updateDisplayName: (name: string) =>
     invoke<AppStateSnapshot>("update_display_name", { name }),
 
-  updateSettings: (
-    stunEnabled: boolean,
-    upnpEnabled: boolean,
-    bindPort: number,
-    wintunDllPath: string | null,
-  ) =>
-    invoke<AppStateSnapshot>("update_settings", {
-      stunEnabled,
-      upnpEnabled,
-      bindPort,
-      wintunDllPath,
-    }),
+  regenerateIdentity: () => invoke<AppStateSnapshot>("regenerate_identity"),
+
+  updateSettings: (settings: AppSettings) =>
+    invoke<AppStateSnapshot>("update_settings", { settings }),
 
   pickWintunDll: () => invoke<AppStateSnapshot>("pick_wintun_dll"),
 
@@ -70,4 +62,6 @@ export const api = {
 
   removeRecentRoom: (lobbyId: string) =>
     invoke<AppStateSnapshot>("remove_recent_room", { lobbyId }),
+
+  clearRecentRooms: () => invoke<AppStateSnapshot>("clear_recent_rooms"),
 };

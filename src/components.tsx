@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowDown, IconCheck } from "./icons";
+import { IconArrowDown, IconCheck, IconClose, IconCopy } from "./icons";
 
 interface CustomCheckboxProps {
   checked: boolean;
@@ -104,6 +104,219 @@ export function CustomSelect<T extends string | number>({
               </button>
             );
           })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ConfirmModalProps {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  danger?: boolean;
+  withInput?: boolean;
+  placeholder?: string;
+  onCancel: () => void;
+  onConfirm: (value: string) => void;
+}
+
+export function ConfirmModal({
+  open,
+  title,
+  description,
+  confirmLabel,
+  danger,
+  withInput = false,
+  placeholder = "Reason (optional)",
+  onCancel,
+  onConfirm,
+}: ConfirmModalProps) {
+  const [inputValue, setInputValue] = useState("");
+
+  useEffect(() => {
+    if (!open) {
+      setInputValue("");
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onCancel]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      onClick={onCancel}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+    >
+      <form
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onConfirm(inputValue.trim());
+        }}
+        className="panel-enter w-full max-w-[360px] rounded-[10px] bg-[#26252A] border border-white/[0.1] p-5 space-y-4 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-[15px] font-medium text-zinc-100">{title}</h3>
+            <p className="text-[12px] text-zinc-400 mt-1">{description}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="p-1 rounded-[5px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08]"
+          >
+            <IconClose className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {withInput && (
+          <input
+            type="text"
+            autoFocus
+            value={inputValue}
+            onChange={(e) => setInputValue(e.target.value)}
+            placeholder={placeholder}
+            className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+          />
+        )}
+
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-[12px] text-zinc-300"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className={`h-[30px] px-3.5 rounded-[7px] text-[12px] transition-colors ${
+              danger
+                ? "bg-[#452227] hover:bg-[#572b31] border border-[#6e343c] text-[#f8d7da]"
+                : "bg-zinc-100 hover:bg-white text-zinc-950"
+            }`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export interface ToastNotice {
+  id: number;
+  kind: "error" | "info";
+  message: string;
+}
+
+interface TopPillToastProps {
+  toast: ToastNotice | null;
+  durationMs: number;
+  onDismiss: () => void;
+}
+
+export function TopPillToast({ toast, durationMs, onDismiss }: TopPillToastProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+    setCopied(false);
+  }, [toast?.id]);
+
+  useEffect(() => {
+    if (!toast || expanded) return;
+    const timer = window.setTimeout(onDismiss, durationMs);
+    return () => window.clearTimeout(timer);
+  }, [toast, expanded, durationMs, onDismiss]);
+
+  if (!toast) return null;
+
+  const isError = toast.kind === "error";
+
+  return (
+    <div className="toast-enter fixed top-2.5 left-1/2 -translate-x-1/2 z-[70] pointer-events-auto">
+      {!expanded ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className={`h-7 max-w-[320px] px-3 rounded-full border shadow-xl flex items-center gap-2 text-[12px] transition-all cursor-pointer ${
+            isError
+              ? "bg-[#3d2024] hover:bg-[#49262b] border-[#6b343b] text-[#f6d5d8]"
+              : "bg-[#2c2b31] hover:bg-[#34333a] border-white/[0.12] text-zinc-100"
+          }`}
+          title="Click for full details"
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              isError ? "bg-[#f87171]" : "bg-emerald-400"
+            }`}
+          />
+          <span className="truncate">{toast.message}</span>
+        </button>
+      ) : (
+        <div
+          className={`w-[360px] max-w-[90vw] rounded-[12px] border p-3.5 shadow-2xl space-y-2.5 ${
+            isError
+              ? "bg-[#3d2024] border-[#6b343b] text-[#f6d5d8]"
+              : "bg-[#2c2b31] border-white/[0.12] text-zinc-100"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 text-[12px]">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isError ? "bg-[#f87171]" : "bg-emerald-400"
+                }`}
+              />
+              <span>{isError ? "Error details" : "Notification"}</span>
+            </div>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="p-0.5 rounded opacity-75 hover:opacity-100"
+            >
+              <IconClose className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="text-[12px] leading-relaxed break-words select-text opacity-95">
+            {toast.message}
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard.writeText(toast.message);
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1200);
+              }}
+              className="h-6 px-2.5 rounded-[6px] bg-black/25 hover:bg-black/35 text-[11px] inline-flex items-center gap-1"
+            >
+              {copied ? (
+                <IconCheck className="w-3 h-3 text-emerald-400" />
+              ) : (
+                <IconCopy className="w-3 h-3" />
+              )}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="h-6 px-2.5 rounded-[6px] bg-black/25 hover:bg-black/35 text-[11px]"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
     </div>

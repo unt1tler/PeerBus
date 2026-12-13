@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
-import { CustomCheckbox, CustomSelect } from "./components";
+import {
+  ConfirmModal,
+  CustomCheckbox,
+  CustomSelect,
+  TopPillToast,
+  type ToastNotice,
+} from "./components";
 import {
   IconAdd,
   IconBlock,
   IconCheck,
   IconClose,
   IconColumns,
+  IconColumnsClosed,
   IconCopy,
   IconDownload,
   IconFolder,
@@ -28,16 +35,28 @@ import {
   IconTuning,
   IconUnlock,
 } from "./icons";
-import type { AppStateSnapshot, ConnectedPeerInfo, RecentRoom } from "./types";
+import type {
+  AppSettings,
+  AppStateSnapshot,
+  ConnectedPeerInfo,
+  RecentRoom,
+} from "./types";
 
 type NavSection = "active" | "host" | "join" | "recent" | "settings";
+type SettingsTab = "identity" | "driver" | "network" | "appearance";
 type CanvasFocus =
   | { kind: "room" }
   | { kind: "peer"; peerId: string }
   | { kind: "controls" }
   | { kind: "host" }
   | { kind: "join" }
-  | { kind: "settings" };
+  | { kind: "settings"; tab: SettingsTab };
+
+type ModalPrompt =
+  | { kind: "kick"; peer: ConnectedPeerInfo }
+  | { kind: "block"; peer: ConnectedPeerInfo }
+  | { kind: "regenIdentity" }
+  | null;
 
 const MAX_PEERS_OPTIONS = [
   { value: 2, label: "2 peers" },
@@ -46,6 +65,25 @@ const MAX_PEERS_OPTIONS = [
   { value: 16, label: "16 peers" },
   { value: 32, label: "32 peers" },
   { value: 64, label: "64 peers" },
+];
+
+const BACKDROP_OPTIONS = [
+  { value: "mica", label: "Smooth Mica" },
+  { value: "acrylic", label: "Frosted Acrylic" },
+];
+
+const TOAST_DURATION_OPTIONS = [
+  { value: 2000, label: "2 seconds" },
+  { value: 3500, label: "3.5 seconds" },
+  { value: 5000, label: "5 seconds" },
+  { value: 8000, label: "8 seconds" },
+];
+
+const SETTINGS_TABS: { id: SettingsTab; label: string; subtitle: string }[] = [
+  { id: "identity", label: "Identity", subtitle: "Name, Peer ID, cryptographic keys" },
+  { id: "driver", label: "Adapter & Driver", subtitle: "Wintun DLL, adapter metric, firewall" },
+  { id: "network", label: "Network & NAT", subtitle: "UPnP, STUN, UDP port, defaults" },
+  { id: "appearance", label: "Appearance & Toasts", subtitle: "Backdrop blur, notifications" },
 ];
 
 function formatBytes(bytes: number): string {
@@ -76,14 +114,16 @@ export default function App() {
 
   const [showNavPane, setShowNavPane] = useState(true);
   const [showListPane, setShowListPane] = useState(true);
+  const [showCanvasPane, setShowCanvasPane] = useState(true);
   const [navWidth, setNavWidth] = useState(200);
-  const [listWidth, setListWidth] = useState(224);
+  const [listWidth, setListWidth] = useState(228);
   const [resizingPane, setResizingPane] = useState<"nav" | "list" | null>(null);
 
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotice | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [modalPrompt, setModalPrompt] = useState<ModalPrompt>(null);
 
   const [hostName, setHostName] = useState("");
   const [hostPassword, setHostPassword] = useState("");
@@ -98,18 +138,31 @@ export default function App() {
 
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [bindPortDraft, setBindPortDraft] = useState("0");
-  const [stunDraft, setStunDraft] = useState(true);
-  const [upnpDraft, setUpnpDraft] = useState(true);
+  const [adapterNameDraft, setAdapterNameDraft] = useState("PeerBus");
+  const [metricDraft, setMetricDraft] = useState("5");
   const [downloadingWintun, setDownloadingWintun] = useState(false);
+  const initializedDrafts = useRef(false);
+  const toastCounter = useRef(1);
+
+  const notify = useCallback(
+    (kind: "error" | "info", message: string, force = false) => {
+      if (kind === "error" && state && !state.settings.toastEnabled && !force) {
+        return;
+      }
+      toastCounter.current += 1;
+      setToast({ id: toastCounter.current, kind, message });
+    },
+    [state],
+  );
 
   const refresh = useCallback(async () => {
     try {
       const snap = await api.getAppState();
       setState(snap);
     } catch (e) {
-      setError(String(e));
+      notify("error", String(e));
     }
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     void refresh();
@@ -120,17 +173,14 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!state) return;
-    setDisplayNameDraft((prev) => (prev === "" ? state.identity.displayName : prev));
-    setStunDraft(state.settings.stunEnabled);
-    setUpnpDraft(state.settings.upnpEnabled);
+    if (!state || initializedDrafts.current) return;
+    initializedDrafts.current = true;
+    setDisplayNameDraft(state.identity.displayName);
     setBindPortDraft(String(state.settings.bindPort));
-  }, [
-    state?.identity.displayName,
-    state?.settings.stunEnabled,
-    state?.settings.upnpEnabled,
-    state?.settings.bindPort,
-  ]);
+    setAdapterNameDraft(state.settings.adapterName);
+    setMetricDraft(String(state.settings.interfaceMetric));
+    setHostMaxPlayers(state.settings.defaultMaxPlayers);
+  }, [state]);
 
   const network = state?.network ?? null;
   const isHost = network?.mode === "host";
@@ -158,23 +208,64 @@ export default function App() {
   const startResize = (target: "nav" | "list", startX: number) => {
     const initial = target === "nav" ? navWidth : listWidth;
     setResizingPane(target);
-    const onMove = (e: MouseEvent) => {
-      const delta = e.clientX - startX;
-      if (target === "nav") {
-        setNavWidth(Math.max(168, Math.min(280, initial + delta)));
-      } else {
-        setListWidth(Math.max(180, Math.min(320, initial + delta)));
-      }
-    };
-    const onUp = () => {
+    let stopped = false;
+
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
       setResizingPane(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
     };
+
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - startX;
+      const next = initial + delta;
+
+      if (target === "nav") {
+        if (next < 120) {
+          setShowNavPane(false);
+          cleanup();
+          return;
+        }
+        if (!showListPane && window.innerWidth - e.clientX < 200) {
+          setShowCanvasPane(false);
+          cleanup();
+          return;
+        }
+        const maxRight = showListPane
+          ? window.innerWidth - listWidth - 220
+          : window.innerWidth - 220;
+        setNavWidth(Math.max(168, Math.min(Math.max(220, maxRight), next)));
+      } else {
+        if (next < 125) {
+          setShowListPane(false);
+          cleanup();
+          return;
+        }
+        if (window.innerWidth - e.clientX < 200) {
+          setShowCanvasPane(false);
+          cleanup();
+          return;
+        }
+        const navOffset = showNavPane ? navWidth : 0;
+        const maxWidth = Math.max(220, window.innerWidth - navOffset - 220);
+        setListWidth(Math.max(180, Math.min(maxWidth, next)));
+      }
+    };
+
+    const onUp = () => cleanup();
+
     document.body.style.cursor = "col-resize";
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+  };
+
+  const openCanvas = (nextNav: NavSection, nextFocus: CanvasFocus) => {
+    setNav(nextNav);
+    setFocus(nextFocus);
+    setShowCanvasPane(true);
   };
 
   const copyText = (key: string, value: string) => {
@@ -187,17 +278,22 @@ export default function App() {
 
   const runAction = async (fn: () => Promise<AppStateSnapshot>) => {
     setBusy(true);
-    setError(null);
     try {
       const next = await fn();
       setState(next);
       return next;
     } catch (e) {
-      setError(typeof e === "string" ? e : String(e));
+      notify("error", typeof e === "string" ? e : String(e));
       return null;
     } finally {
       setBusy(false);
     }
+  };
+
+  const patchSettings = async (patch: Partial<AppSettings>) => {
+    if (!state) return;
+    const next: AppSettings = { ...state.settings, ...patch };
+    await runAction(() => api.updateSettings(next));
   };
 
   const handleHost = async (e: React.FormEvent) => {
@@ -211,60 +307,55 @@ export default function App() {
       ),
     );
     if (next?.network) {
-      setNav("active");
-      setFocus({ kind: "room" });
+      openCanvas("active", { kind: "room" });
     }
   };
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinInvite.trim()) {
-      setError("Paste an invite code first.");
+      notify("error", "Paste an invite code first.");
       return;
     }
     const next = await runAction(() =>
       api.joinLobby(joinInvite.trim(), joinPassword.trim() ? joinPassword : null),
     );
     if (next?.network) {
-      setNav("active");
-      setFocus({ kind: "room" });
+      openCanvas("active", { kind: "room" });
     }
   };
 
   const handleDownloadWintun = async () => {
     setDownloadingWintun(true);
-    setError(null);
     try {
       const next = await api.downloadWintunDriver();
       setState(next);
+      notify("info", "Wintun virtual driver installed.");
     } catch (e) {
-      setError(typeof e === "string" ? e : String(e));
+      notify("error", typeof e === "string" ? e : String(e));
     } finally {
       setDownloadingWintun(false);
     }
   };
 
   const handleRelaunchAdmin = async () => {
-    setError(null);
     try {
       await api.relaunchAsAdmin();
     } catch (e) {
-      setError(typeof e === "string" ? e : String(e));
+      notify("error", typeof e === "string" ? e : String(e));
     }
   };
 
   const loadRecentRoom = (room: RecentRoom) => {
     if (room.role === "host") {
       setHostName(room.name);
-      setNav("host");
-      setFocus({ kind: "host" });
+      openCanvas("host", { kind: "host" });
       return;
     }
     if (room.inviteTicket) {
       setJoinInvite(room.inviteTicket);
-      setNav("join");
-      setFocus({ kind: "join" });
     }
+    openCanvas("join", { kind: "join" });
   };
 
   const query = search.trim().toLowerCase();
@@ -306,8 +397,45 @@ export default function App() {
           ? "Settings"
           : "Rooms";
 
+  const windowControls = (
+    <div className="flex items-stretch h-[34px] shrink-0">
+      <button
+        onClick={() => void appWindow.minimize()}
+        className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+        title="Minimize"
+      >
+        <IconMinus className="w-3.5 h-3.5" />
+      </button>
+      <button
+        onClick={() => void appWindow.toggleMaximize()}
+        className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+        title="Maximize"
+      >
+        <span className="w-[9px] h-[9px] border border-current rounded-[1.5px]" />
+      </button>
+      <button
+        onClick={() => void appWindow.close()}
+        className="w-[46px] flex items-center justify-center text-zinc-300 hover:text-white hover:bg-[#c42b1c] transition-colors"
+        title="Close"
+      >
+        <IconClose className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+
+  const listIsRightmost = showListPane && !showCanvasPane;
+  const navIsRightmost = showNavPane && !showListPane && !showCanvasPane;
+  const currentSettingsTab: SettingsTab =
+    focus.kind === "settings" ? focus.tab : "identity";
+
   return (
     <div className="relative h-screen w-screen flex overflow-hidden bg-[#1f2024]/30 text-zinc-100 select-none font-normal">
+      <TopPillToast
+        toast={toast}
+        durationMs={state?.settings.toastDurationMs ?? 3500}
+        onDismiss={() => setToast(null)}
+      />
+
       <div
         onMouseDown={() => void appWindow.startResizeDragging("West")}
         className="fixed left-0 top-1 bottom-1 w-1 z-50 cursor-ew-resize"
@@ -331,31 +459,54 @@ export default function App() {
 
       <aside
         style={{
-          width: showNavPane ? navWidth : 0,
+          width: !showNavPane ? 0 : navIsRightmost ? undefined : navWidth,
           transition:
             resizingPane === "nav"
               ? "none"
               : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`relative shrink-0 flex flex-col justify-between overflow-hidden ${
-          showNavPane ? "" : "pointer-events-none"
-        }`}
+        className={`relative flex flex-col justify-between overflow-hidden ${
+          navIsRightmost ? "flex-1 min-w-0" : "shrink-0"
+        } ${showNavPane ? "" : "pointer-events-none"}`}
       >
-        <div style={{ width: navWidth }} className="flex flex-col min-h-0 flex-1">
+        <div
+          style={navIsRightmost ? undefined : { width: navWidth }}
+          className="flex flex-col min-h-0 flex-1 w-full"
+        >
           <div
             data-tauri-drag-region
-            className="h-10 px-3 flex items-center justify-between"
+            className="h-10 pl-3 pr-0 flex items-start justify-between"
           >
-            <span className="px-2.5 text-[13px] text-zinc-100 pointer-events-none">
-              PeerBus
-            </span>
-            <button
-              onClick={() => setShowNavPane(false)}
-              className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-              title="Hide sidebar"
-            >
-              <IconPanelClose className="w-[15px] h-[15px]" />
-            </button>
+            <div className="h-10 flex items-center justify-between flex-1 pr-2">
+              <span className="px-2.5 text-[13px] text-zinc-100 pointer-events-none">
+                PeerBus
+              </span>
+              <div className="flex items-center gap-1">
+                {!showListPane && (
+                  <button
+                    onClick={() => setShowListPane(true)}
+                    className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                    title="Show rooms list"
+                  >
+                    <IconColumnsClosed className="w-[15px] h-[15px]" />
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (!showListPane && !showCanvasPane) {
+                      setShowCanvasPane(true);
+                    } else {
+                      setShowNavPane(false);
+                    }
+                  }}
+                  className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  title="Hide sidebar"
+                >
+                  <IconPanelClose className="w-[15px] h-[15px]" />
+                </button>
+              </div>
+            </div>
+            {navIsRightmost && windowControls}
           </div>
 
           <div className="px-3 pb-2.5">
@@ -374,10 +525,7 @@ export default function App() {
           <nav className="px-3 space-y-1">
             {network && (
               <button
-                onClick={() => {
-                  setNav("active");
-                  setFocus({ kind: "room" });
-                }}
+                onClick={() => openCanvas("active", { kind: "room" })}
                 className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                   nav === "active"
                     ? "bg-white/[0.13] text-white"
@@ -395,12 +543,9 @@ export default function App() {
             )}
 
             <button
-              onClick={() => {
-                setNav("host");
-                setFocus({ kind: "host" });
-              }}
+              onClick={() => openCanvas("host", { kind: "host" })}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                nav === "host"
+                nav === "host" && showCanvasPane
                   ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
@@ -412,12 +557,9 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => {
-                setNav("join");
-                setFocus({ kind: "join" });
-              }}
+              onClick={() => openCanvas("join", { kind: "join" })}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                nav === "join"
+                nav === "join" && showCanvasPane
                   ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
@@ -429,7 +571,10 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setNav("recent")}
+              onClick={() => {
+                setNav("recent");
+                setShowListPane(true);
+              }}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "recent"
                   ? "bg-white/[0.13] text-white"
@@ -451,12 +596,9 @@ export default function App() {
           <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
             <span>Network</span>
             <button
-              onClick={() => {
-                setNav("host");
-                setFocus({ kind: "host" });
-              }}
+              onClick={() => openCanvas("host", { kind: "host" })}
               className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
-              title="New Room"
+              title="Host New Room"
             >
               <IconPlus className="w-3.5 h-3.5" />
             </button>
@@ -464,12 +606,9 @@ export default function App() {
 
           <div className="mt-1.5 px-3 space-y-1 overflow-y-auto flex-1">
             <button
-              onClick={() => {
-                setNav("settings");
-                setFocus({ kind: "settings" });
-              }}
+              onClick={() => openCanvas("settings", { kind: "settings", tab: currentSettingsTab })}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                nav === "settings"
+                nav === "settings" && showCanvasPane
                   ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
@@ -529,7 +668,7 @@ export default function App() {
           </div>
         </div>
 
-        {showNavPane && (
+        {showNavPane && !navIsRightmost && (
           <div
             onMouseDown={(e) => startResize("nav", e.clientX)}
             className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize border-r border-white/[0.07] hover:border-white/25 transition-colors z-20"
@@ -539,72 +678,95 @@ export default function App() {
 
       <section
         style={{
-          width: showListPane ? listWidth : 0,
+          width: !showListPane ? 0 : listIsRightmost ? undefined : listWidth,
           transition:
             resizingPane === "list"
               ? "none"
               : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`relative shrink-0 flex flex-col bg-black/[0.06] overflow-hidden ${
-          showListPane ? "" : "pointer-events-none"
-        }`}
+        className={`relative flex flex-col bg-black/[0.06] overflow-hidden ${
+          listIsRightmost ? "flex-1 min-w-0" : "shrink-0"
+        } ${showListPane ? "" : "pointer-events-none"}`}
       >
-        <div style={{ width: listWidth }} className="flex flex-col flex-1 min-h-0">
+        <div
+          style={listIsRightmost ? undefined : { width: listWidth }}
+          className="flex flex-col flex-1 min-h-0 w-full"
+        >
           <div
             data-tauri-drag-region
-            className="h-10 px-3.5 flex items-center justify-between gap-2"
+            className="h-10 pl-3.5 pr-0 flex items-start justify-between gap-2"
           >
-            <div className="flex items-center gap-1.5 min-w-0">
-              {!showNavPane && (
-                <button
-                  onClick={() => setShowNavPane(true)}
-                  className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                  title="Show sidebar"
-                >
-                  <IconPanelOpen className="w-[15px] h-[15px]" />
-                </button>
-              )}
-              <span className="text-[13px] text-zinc-100 truncate pointer-events-none">
-                {listPaneTitle}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                onClick={() => {
-                  if (network && isHost && network.inviteTicket) {
-                    copyText("invite-plus", network.inviteTicket);
-                  } else {
-                    setNav("host");
-                    setFocus({ kind: "host" });
-                  }
-                }}
-                className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
-                title={network && isHost ? "Copy Invite" : "New Room"}
-              >
-                {copiedKey === "invite-plus" ? (
-                  <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
-                ) : (
-                  <IconPlus className="w-3.5 h-3.5" />
+            <div className="h-10 flex items-center justify-between gap-2 flex-1 min-w-0 pr-3">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!showNavPane && (
+                  <button
+                    onClick={() => setShowNavPane(true)}
+                    className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                    title="Show sidebar"
+                  >
+                    <IconPanelOpen className="w-[15px] h-[15px]" />
+                  </button>
                 )}
-              </button>
-              <button
-                onClick={() => setShowListPane(false)}
-                className="w-6 h-6 rounded-[6px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
-                title="Hide list panel"
-              >
-                <IconClose className="w-3.5 h-3.5" />
-              </button>
+                <span className="text-[13px] text-zinc-100 truncate pointer-events-none">
+                  {listPaneTitle}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={() => {
+                    if (network && isHost && network.inviteTicket && showCanvasPane) {
+                      copyText("invite-plus", network.inviteTicket);
+                    } else if (network) {
+                      openCanvas("active", { kind: "room" });
+                    } else {
+                      openCanvas("host", { kind: "host" });
+                    }
+                  }}
+                  className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
+                  title={
+                    !showCanvasPane
+                      ? "Open room panel"
+                      : network && isHost
+                        ? "Copy Invite"
+                        : "Host New Room"
+                  }
+                >
+                  {copiedKey === "invite-plus" ? (
+                    <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <IconPlus className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  onClick={() => {
+                    if (!showCanvasPane) {
+                      setShowCanvasPane(true);
+                    } else {
+                      setShowListPane(false);
+                    }
+                  }}
+                  className="w-6 h-6 rounded-[6px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
+                  title={!showCanvasPane ? "Show main panel" : "Hide list panel"}
+                >
+                  {!showCanvasPane ? (
+                    <IconPanelOpen className="w-3.5 h-3.5" />
+                  ) : (
+                    <IconColumns className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
             </div>
+            {listIsRightmost && windowControls}
           </div>
 
           <div className="px-3 pb-3 space-y-1.5 overflow-y-auto flex-1 flex flex-col">
             {nav === "active" && network && (
               <>
                 <button
-                  onClick={() => setFocus({ kind: "room" })}
+                  onClick={() => openCanvas("active", { kind: "room" })}
                   className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
-                    focus.kind === "room"
+                    focus.kind === "room" && showCanvasPane
                       ? "bg-white/[0.13] text-white"
                       : "hover:bg-white/[0.06] text-zinc-200"
                   }`}
@@ -620,9 +782,9 @@ export default function App() {
 
                 {isHost && (
                   <button
-                    onClick={() => setFocus({ kind: "controls" })}
+                    onClick={() => openCanvas("active", { kind: "controls" })}
                     className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
-                      focus.kind === "controls"
+                      focus.kind === "controls" && showCanvasPane
                         ? "bg-white/[0.13] text-white"
                         : "hover:bg-white/[0.06] text-zinc-200"
                     }`}
@@ -641,11 +803,16 @@ export default function App() {
                 <div className="pt-2 px-1 text-[11px] text-zinc-400/90">Peers</div>
 
                 {filteredPeers.map((peer) => {
-                  const active = focus.kind === "peer" && focus.peerId === peer.peerId;
+                  const active =
+                    showCanvasPane &&
+                    focus.kind === "peer" &&
+                    focus.peerId === peer.peerId;
                   return (
                     <button
                       key={peer.peerId}
-                      onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
+                      onClick={() =>
+                        openCanvas("active", { kind: "peer", peerId: peer.peerId })
+                      }
                       className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
                         active
                           ? "bg-white/[0.13] text-white"
@@ -679,10 +846,10 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
-                      className="group cursor-pointer px-2.5 py-1.5 rounded-[7px] hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
+                      className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="text-[12.5px] text-zinc-100 truncate">
+                        <div className="text-[13px] text-zinc-100 truncate">
                           {room.name}
                         </div>
                         <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
@@ -716,10 +883,10 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
-                      className="group cursor-pointer px-2.5 py-1.5 rounded-[7px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
+                      className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="text-[12.5px] text-zinc-100 truncate">
+                        <div className="text-[13px] text-zinc-100 truncate">
                           {room.name}
                         </div>
                         <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
@@ -743,20 +910,34 @@ export default function App() {
             )}
 
             {nav === "settings" && (
-              <button
-                onClick={() => setFocus({ kind: "settings" })}
-                className="w-full text-left px-2.5 py-1.5 rounded-[7px] bg-white/[0.12] text-white"
-              >
-                <div className="text-[12.5px]">Identity & Network</div>
-                <div className="text-[11px] text-zinc-300/80 mt-0.5">
-                  Driver, UPnP, STUN, ports
-                </div>
-              </button>
+              <>
+                {SETTINGS_TABS.map((item) => {
+                  const active = showCanvasPane && currentSettingsTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() =>
+                        openCanvas("settings", { kind: "settings", tab: item.id })
+                      }
+                      className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
+                        active
+                          ? "bg-white/[0.13] text-white"
+                          : "hover:bg-white/[0.06] text-zinc-200"
+                      }`}
+                    >
+                      <div className="text-[13px]">{item.label}</div>
+                      <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                        {item.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </>
             )}
           </div>
         </div>
 
-        {showListPane && (
+        {showListPane && !listIsRightmost && (
           <div
             onMouseDown={(e) => startResize("list", e.clientX)}
             className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-white/[0.12] transition-colors z-20"
@@ -764,330 +945,668 @@ export default function App() {
         )}
       </section>
 
-      <main
-        className={`flex-1 min-w-0 bg-[#26252A] flex flex-col overflow-hidden transition-[border-radius] duration-200 ${
-          showNavPane || showListPane ? "rounded-l-[12px] border-l border-white/[0.06]" : ""
-        }`}
-      >
-        <header
-          data-tauri-drag-region
-          className="h-10 shrink-0 flex items-start justify-between pl-4"
+      {showCanvasPane && (
+        <main
+          className={`flex-1 min-w-0 bg-[#26252A] flex flex-col overflow-hidden transition-[border-radius] duration-200 ${
+            showNavPane || showListPane
+              ? "rounded-l-[12px] border-l border-white/[0.06]"
+              : ""
+          }`}
         >
-          <div className="h-10 flex items-center gap-1 min-w-0 overflow-hidden">
-            {!showNavPane && !showListPane && (
-              <button
-                onClick={() => setShowNavPane(true)}
-                className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                title="Show sidebar"
-              >
-                <IconPanelOpen className="w-[15px] h-[15px]" />
-              </button>
-            )}
-            {!showListPane && (
-              <button
-                onClick={() => setShowListPane(true)}
-                className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                title="Show list panel"
-              >
-                <IconColumns className="w-[15px] h-[15px]" />
-              </button>
-            )}
-            {network && (
-              <div className="ml-1 flex items-center gap-1 text-[11px] truncate">
+          <header
+            data-tauri-drag-region
+            className="h-10 shrink-0 flex items-start justify-between pl-4"
+          >
+            <div className="h-10 flex items-center gap-1 min-w-0 overflow-hidden">
+              {!showNavPane && !showListPane && (
                 <button
-                  onClick={() => copyText("pill-ip", network.virtualIp)}
-                  className="px-2 py-1 rounded-md font-mono text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
-                  title="Copy Virtual IP"
+                  onClick={() => setShowNavPane(true)}
+                  className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                  title="Show sidebar"
                 >
-                  <span>{network.virtualIp}</span>
-                  {copiedKey === "pill-ip" && (
-                    <IconCheck className="w-3 h-3 text-emerald-400" />
-                  )}
+                  <IconPanelOpen className="w-[15px] h-[15px]" />
                 </button>
-                {isHost && network.inviteTicket && (
+              )}
+              {!showListPane && (
+                <button
+                  onClick={() => setShowListPane(true)}
+                  className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                  title="Show rooms list"
+                >
+                  <IconColumnsClosed className="w-[15px] h-[15px]" />
+                </button>
+              )}
+              {network && (
+                <div className="ml-1 flex items-center gap-1 text-[11px] truncate">
                   <button
-                    onClick={() => copyText("pill-invite", network.inviteTicket!)}
-                    className="px-2 py-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
+                    onClick={() => copyText("pill-ip", network.virtualIp)}
+                    className="px-2 py-1 rounded-md font-mono text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
+                    title="Copy Virtual IP"
                   >
-                    {copiedKey === "pill-invite" ? (
+                    <span>{network.virtualIp}</span>
+                    {copiedKey === "pill-ip" && (
                       <IconCheck className="w-3 h-3 text-emerald-400" />
-                    ) : (
-                      <IconCopy className="w-3 h-3 text-zinc-400" />
                     )}
-                    <span>{copiedKey === "pill-invite" ? "Copied" : "Invite"}</span>
                   </button>
-                )}
-                <button
-                  disabled={busy}
-                  onClick={() => void runAction(api.leaveNetwork)}
-                  className="px-2 py-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
-                >
-                  <IconPower className="w-3 h-3" />
-                  <span>{isHost ? "Stop" : "Leave"}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-stretch h-[34px] shrink-0">
-            <button
-              onClick={() => void appWindow.minimize()}
-              className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-              title="Minimize"
-            >
-              <IconMinus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => void appWindow.toggleMaximize()}
-              className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-              title="Maximize"
-            >
-              <span className="w-[9px] h-[9px] border border-current rounded-[1.5px]" />
-            </button>
-            <button
-              onClick={() => void appWindow.close()}
-              className="w-[46px] flex items-center justify-center text-zinc-300 hover:text-white hover:bg-[#c42b1c] transition-colors"
-              title="Close"
-            >
-              <IconClose className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </header>
-
-        <div className="flex-1 overflow-y-auto px-6 sm:px-9 pt-4 pb-10">
-          <div key={focus.kind} className="panel-enter w-full max-w-[520px] space-y-5">
-            {error && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
-                <span className="min-w-0 break-words">{error}</span>
-                <button
-                  onClick={() => setError(null)}
-                  className="text-[#f8d7da]/80 hover:text-white shrink-0"
-                >
-                  <IconClose className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {focus.kind === "host" && (
-              <form onSubmit={handleHost} className="space-y-4">
-                <div>
-                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                    Host a Room
-                  </h1>
-                  <p className="text-[12px] text-zinc-400 mt-1">
-                    Start a private peer-to-peer virtual LAN and share the invite.
-                  </p>
-                </div>
-
-                {state && (!state.driver.wintunFound || !state.driver.isAdmin) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 py-2 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
-                    <span className="min-w-0">
-                      {!state.driver.wintunFound
-                        ? "Wintun driver required for game LAN routing."
-                        : "Run as Administrator to attach the virtual adapter."}
-                    </span>
-                    {!state.driver.wintunFound ? (
-                      <button
-                        type="button"
-                        disabled={downloadingWintun}
-                        onClick={() => void handleDownloadWintun()}
-                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 hover:bg-white text-zinc-950 shrink-0"
-                      >
-                        {downloadingWintun ? "Installing..." : "Install Wintun"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handleRelaunchAdmin()}
-                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 hover:bg-white text-zinc-950 shrink-0"
-                      >
-                        Restart as Admin
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Room Name</label>
-                    <input
-                      type="text"
-                      value={hostName}
-                      onChange={(e) => setHostName(e.target.value)}
-                      placeholder={`${state?.identity.displayName ?? "My"}'s Room`}
-                      className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap gap-3">
-                    <div className="flex-1 min-w-[150px]">
-                      <label className="block text-[11px] text-zinc-400 mb-1">
-                        Password (Optional)
-                      </label>
-                      <input
-                        type="password"
-                        value={hostPassword}
-                        onChange={(e) => setHostPassword(e.target.value)}
-                        placeholder="Open"
-                        className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                      />
-                    </div>
-                    <div className="flex-1 min-w-[130px]">
-                      <label className="block text-[11px] text-zinc-400 mb-1">Max Peers</label>
-                      <CustomSelect
-                        value={hostMaxPlayers}
-                        options={MAX_PEERS_OPTIONS}
-                        onChange={setHostMaxPlayers}
-                      />
-                    </div>
-                  </div>
-
-                  <div
-                    onClick={() => setHostWhitelistOnly((v) => !v)}
-                    className="flex items-center justify-between pt-0.5 cursor-pointer"
-                  >
-                    <span className="text-[12.5px] text-zinc-300">Whitelist only</span>
-                    <CustomCheckbox
-                      checked={hostWhitelistOnly}
-                      onChange={setHostWhitelistOnly}
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
-                >
-                  {busy ? "Starting..." : "Create Room"}
-                </button>
-              </form>
-            )}
-
-            {focus.kind === "join" && (
-              <form onSubmit={handleJoin} className="space-y-4">
-                <div>
-                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                    Join a Room
-                  </h1>
-                  <p className="text-[12px] text-zinc-400 mt-1">
-                    Paste a <span className="font-mono text-zinc-300">pb1:</span> invite code from the host.
-                  </p>
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Invite Code</label>
-                    <textarea
-                      value={joinInvite}
-                      onChange={(e) => setJoinInvite(e.target.value)}
-                      placeholder="pb1:eyJ..."
-                      className="w-full h-[60px] px-3 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">
-                      Password (If Required)
-                    </label>
-                    <input
-                      type="password"
-                      value={joinPassword}
-                      onChange={(e) => setJoinPassword(e.target.value)}
-                      placeholder="Room password"
-                      className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
-                >
-                  {busy ? "Connecting..." : "Join Room"}
-                </button>
-              </form>
-            )}
-
-            {focus.kind === "room" && network && (
-              <div className="space-y-5">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                      {network.roomName}
-                    </h1>
-                    {network.lobbyInfo.locked && (
-                      <IconLock className="w-4 h-4 text-zinc-400" />
-                    )}
-                  </div>
-                  <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
-                    <span>{isHost ? "Hosting" : "Connected"}</span>
-                    <span>•</span>
-                    <span className="font-mono text-zinc-300">{network.virtualIp}</span>
-                    <span>•</span>
-                    <span>
-                      {network.peers.length}/{network.lobbyInfo.maxPlayers} peers
-                    </span>
-                    <span>•</span>
-                    <span>
-                      {state?.driver.nicMode === "wintun" ? "Wintun NIC" : "Userspace"}
-                    </span>
-                  </p>
-                </div>
-
-                {!network.isConnected && (
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
-                    <span>
-                      Disconnected: {network.disconnectReason ?? "Connection closed"}
-                    </span>
+                  {isHost && network.inviteTicket && (
                     <button
-                      onClick={() => void runAction(api.leaveNetwork)}
-                      className="h-7 px-2.5 rounded bg-[#5c2c33] hover:bg-[#6d353d] text-white shrink-0"
+                      onClick={() => copyText("pill-invite", network.inviteTicket!)}
+                      className="px-2 py-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
                     >
-                      Dismiss
+                      {copiedKey === "pill-invite" ? (
+                        <IconCheck className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <IconCopy className="w-3 h-3 text-zinc-400" />
+                      )}
+                      <span>{copiedKey === "pill-invite" ? "Copied" : "Invite"}</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                  <button
+                    disabled={busy}
+                    onClick={() => void runAction(api.leaveNetwork)}
+                    className="px-2 py-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
+                  >
+                    <IconPower className="w-3 h-3" />
+                    <span>{isHost ? "Stop" : "Leave"}</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
-                {state?.driver.nicMode === "userspace" && state.driver.nicNote && (
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
-                    <span>{state.driver.nicNote}</span>
-                    {!state.driver.wintunFound ? (
-                      <button
-                        disabled={downloadingWintun}
-                        onClick={() => void handleDownloadWintun()}
-                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 shrink-0"
-                      >
-                        {downloadingWintun ? "Installing..." : "Install Wintun"}
-                      </button>
-                    ) : (
-                      !state.driver.isAdmin && (
+            {windowControls}
+          </header>
+
+          <div className="flex-1 overflow-y-auto px-6 sm:px-9 pt-4 pb-10">
+            <div
+              key={focus.kind === "settings" ? `settings-${focus.tab}` : focus.kind}
+              className="panel-enter w-full max-w-[520px] space-y-5"
+            >
+              {focus.kind === "host" && (
+                <form onSubmit={handleHost} className="space-y-4">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Host a Room
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Start a private peer-to-peer virtual LAN and share the invite.
+                    </p>
+                  </div>
+
+                  {state && (!state.driver.wintunFound || !state.driver.isAdmin) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 py-2 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
+                      <span className="min-w-0">
+                        {!state.driver.wintunFound
+                          ? "Wintun driver required for game LAN routing."
+                          : "Run as Administrator to attach the virtual adapter."}
+                      </span>
+                      {!state.driver.wintunFound ? (
                         <button
+                          type="button"
+                          disabled={downloadingWintun}
+                          onClick={() => void handleDownloadWintun()}
+                          className="h-7 px-2.5 rounded-[6px] bg-zinc-100 hover:bg-white text-zinc-950 shrink-0"
+                        >
+                          {downloadingWintun ? "Installing..." : "Install Wintun"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
                           onClick={() => void handleRelaunchAdmin()}
-                          className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 shrink-0"
+                          className="h-7 px-2.5 rounded-[6px] bg-zinc-100 hover:bg-white text-zinc-950 shrink-0"
                         >
                           Restart as Admin
                         </button>
-                      )
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">Room Name</label>
+                      <input
+                        type="text"
+                        value={hostName}
+                        onChange={(e) => setHostName(e.target.value)}
+                        placeholder={`${state?.identity.displayName ?? "My"}'s Room`}
+                        className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-3">
+                      <div className="flex-1 min-w-[150px]">
+                        <label className="block text-[11px] text-zinc-400 mb-1">
+                          Password (Optional)
+                        </label>
+                        <input
+                          type="password"
+                          value={hostPassword}
+                          onChange={(e) => setHostPassword(e.target.value)}
+                          placeholder="Open"
+                          className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                      </div>
+                      <div className="flex-1 min-w-[130px]">
+                        <label className="block text-[11px] text-zinc-400 mb-1">Max Peers</label>
+                        <CustomSelect
+                          value={hostMaxPlayers}
+                          options={MAX_PEERS_OPTIONS}
+                          onChange={setHostMaxPlayers}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() => setHostWhitelistOnly((v) => !v)}
+                      className="flex items-center justify-between pt-0.5 cursor-pointer"
+                    >
+                      <span className="text-[12.5px] text-zinc-300">Whitelist only</span>
+                      <CustomCheckbox
+                        checked={hostWhitelistOnly}
+                        onChange={setHostWhitelistOnly}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                  >
+                    {busy ? "Starting..." : "Create Room"}
+                  </button>
+                </form>
+              )}
+
+              {focus.kind === "join" && (
+                <form onSubmit={handleJoin} className="space-y-4">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Join a Room
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Paste a <span className="font-mono text-zinc-300">pb1:</span> invite code from the host.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">Invite Code</label>
+                      <textarea
+                        value={joinInvite}
+                        onChange={(e) => setJoinInvite(e.target.value)}
+                        placeholder="pb1:eyJ..."
+                        className="w-full h-[60px] px-3 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-zinc-400 mb-1">
+                        Password (If Required)
+                      </label>
+                      <input
+                        type="password"
+                        value={joinPassword}
+                        onChange={(e) => setJoinPassword(e.target.value)}
+                        placeholder="Room password"
+                        className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                  >
+                    {busy ? "Connecting..." : "Join Room"}
+                  </button>
+                </form>
+              )}
+
+              {focus.kind === "room" && network && (
+                <div className="space-y-5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                        {network.roomName}
+                      </h1>
+                      {network.lobbyInfo.locked && (
+                        <IconLock className="w-4 h-4 text-zinc-400" />
+                      )}
+                    </div>
+                    <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
+                      <span>{isHost ? "Hosting" : "Connected"}</span>
+                      <span>•</span>
+                      <span className="font-mono text-zinc-300">{network.virtualIp}</span>
+                      <span>•</span>
+                      <span>
+                        {network.peers.length}/{network.lobbyInfo.maxPlayers} peers
+                      </span>
+                      <span>•</span>
+                      <span>
+                        {state?.driver.nicMode === "wintun" ? "Wintun NIC" : "Userspace"}
+                      </span>
+                    </p>
+                  </div>
+
+                  {!network.isConnected && (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
+                      <span>
+                        Disconnected: {network.disconnectReason ?? "Connection closed"}
+                      </span>
+                      <button
+                        onClick={() => void runAction(api.leaveNetwork)}
+                        className="h-7 px-2.5 rounded bg-[#5c2c33] hover:bg-[#6d353d] text-white shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  {state?.driver.nicMode === "userspace" && state.driver.nicNote && (
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
+                      <span>{state.driver.nicNote}</span>
+                      {!state.driver.wintunFound ? (
+                        <button
+                          disabled={downloadingWintun}
+                          onClick={() => void handleDownloadWintun()}
+                          className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 shrink-0"
+                        >
+                          {downloadingWintun ? "Installing..." : "Install Wintun"}
+                        </button>
+                      ) : (
+                        !state.driver.isAdmin && (
+                          <button
+                            onClick={() => void handleRelaunchAdmin()}
+                            className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 shrink-0"
+                          >
+                            Restart as Admin
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  {isHost && network.inviteTicket && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-zinc-400">Invite Code</div>
+                      <div className="flex items-center gap-2">
+                        <code className="flex-1 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
+                          {network.inviteTicket}
+                        </code>
+                        <button
+                          onClick={() => copyText("room-invite", network.inviteTicket!)}
+                          className="h-[30px] px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
+                        >
+                          {copiedKey === "room-invite" ? (
+                            <>
+                              <IconCheck className="w-3.5 h-3.5" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <span>Copy</span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isHost && network.endpoints.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] text-zinc-400">Listening Endpoints</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {network.endpoints.map((ep) => (
+                          <button
+                            key={ep}
+                            onClick={() => copyText(`ep-${ep}`, ep)}
+                            className="h-6 px-2 rounded-[5px] bg-[#1e1d22] border border-white/[0.07] text-[11px] font-mono text-zinc-300 hover:text-white inline-flex items-center gap-1.5"
+                            title="Copy endpoint"
+                          >
+                            <span>{ep}</span>
+                            {copiedKey === `ep-${ep}` && (
+                              <IconCheck className="w-3 h-3 text-emerald-400" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-zinc-400">Online Peers</div>
+                    <div className="divide-y divide-white/[0.06]">
+                      {network.peers.map((peer) => (
+                        <div
+                          key={peer.peerId}
+                          onClick={() =>
+                            openCanvas("active", { kind: "peer", peerId: peer.peerId })
+                          }
+                          className="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] px-1 rounded transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                            <span className="text-[12.5px] text-zinc-100 truncate">
+                              {peer.displayName}
+                            </span>
+                            {peer.isHost && (
+                              <span className="text-[11px] text-zinc-500">Host</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-4 text-xs font-mono text-zinc-400 shrink-0">
+                            <span>{peer.virtualIp}</span>
+                            <span className="w-12 text-right">
+                              {peer.pingMs != null ? `${peer.pingMs}ms` : "—"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {focus.kind === "peer" && selectedPeer && network && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      {selectedPeer.displayName}
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      {selectedPeer.isHost ? "Room Host" : "Connected Peer"} •{" "}
+                      {formatNatPath(selectedPeer.natPath)}
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div className="py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-zinc-400">Virtual IP</span>
+                      <button
+                        onClick={() => copyText("peer-vip", selectedPeer.virtualIp)}
+                        className="font-mono text-zinc-100 hover:text-white inline-flex items-center gap-1.5"
+                      >
+                        <span>{selectedPeer.virtualIp}</span>
+                        {copiedKey === "peer-vip" ? (
+                          <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <IconCopy className="w-3.5 h-3.5 text-zinc-500" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-zinc-400 shrink-0">Peer ID</span>
+                      <button
+                        onClick={() => copyText("peer-pid", selectedPeer.peerId)}
+                        className="font-mono text-zinc-300 hover:text-white inline-flex items-center gap-1.5 min-w-0 truncate"
+                      >
+                        <span className="truncate">{selectedPeer.peerId}</span>
+                        {copiedKey === "peer-pid" ? (
+                          <IconCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <IconCopy className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="py-2.5 flex items-center justify-between">
+                      <span className="text-zinc-400">Latency</span>
+                      <span className="font-mono text-zinc-200">
+                        {selectedPeer.pingMs != null ? `${selectedPeer.pingMs} ms` : "—"}
+                      </span>
+                    </div>
+
+                    <div className="py-2.5 flex items-center justify-between">
+                      <span className="text-zinc-400">Traffic</span>
+                      <span className="font-mono text-zinc-300">
+                        {formatBytes(selectedPeer.rxBytes)} down •{" "}
+                        {formatBytes(selectedPeer.txBytes)} up
+                      </span>
+                    </div>
+                  </div>
+
+                  {isHost && !selectedPeer.isHost && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        onClick={() =>
+                          setModalPrompt({ kind: "kick", peer: selectedPeer })
+                        }
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200"
+                      >
+                        <IconKick className="w-3.5 h-3.5" />
+                        <span>Kick</span>
+                      </button>
+                      <button
+                        onClick={() =>
+                          setModalPrompt({ kind: "block", peer: selectedPeer })
+                        }
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-[#452227] hover:bg-[#572b31] border border-[#6e343c] text-xs text-[#f8d7da]"
+                      >
+                        <IconBlock className="w-3.5 h-3.5" />
+                        <span>Block</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {focus.kind === "controls" && isHost && network && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Room Controls
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Manage access, password, whitelist, and blocked peers live.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Password</div>
+                        <div className="text-xs text-zinc-400">
+                          {network.lobbyInfo.hasPassword ? "Protected" : "Open"}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="password"
+                          value={newRoomPassword}
+                          onChange={(e) => setNewRoomPassword(e.target.value)}
+                          placeholder="New password"
+                          className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                        <button
+                          onClick={() => {
+                            void runAction(async () => {
+                              const res = await api.hostSetPassword(
+                                newRoomPassword.trim() ? newRoomPassword : null,
+                              );
+                              setNewRoomPassword("");
+                              return res;
+                            });
+                          }}
+                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                        >
+                          Update
+                        </button>
+                        {network.lobbyInfo.hasPassword && (
+                          <button
+                            onClick={() => void runAction(() => api.hostSetPassword(null))}
+                            className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="py-3 flex items-center justify-between">
+                      <div>
+                        <div className="text-zinc-100">Lock Room</div>
+                        <div className="text-xs text-zinc-400">Stop new joins</div>
+                      </div>
+                      <button
+                        onClick={() =>
+                          void runAction(() => api.hostSetLocked(!network.lobbyInfo.locked))
+                        }
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                      >
+                        {network.lobbyInfo.locked ? (
+                          <>
+                            <IconLock className="w-3.5 h-3.5" />
+                            <span>Locked</span>
+                          </>
+                        ) : (
+                          <>
+                            <IconUnlock className="w-3.5 h-3.5" />
+                            <span>Unlocked</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div
+                      onClick={() =>
+                        void runAction(() =>
+                          api.hostSetWhitelistOnly(!network.lobbyInfo.whitelistOnly),
+                        )
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">Whitelist Only</div>
+                        <div className="text-xs text-zinc-400">
+                          Restrict joins to listed Peer IDs
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={network.lobbyInfo.whitelistOnly}
+                        onChange={(next) =>
+                          void runAction(() => api.hostSetWhitelistOnly(next))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div className="text-[11px] text-zinc-400">Whitelist</div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={whitelistInput}
+                        onChange={(e) => setWhitelistInput(e.target.value)}
+                        placeholder="pb_..."
+                        className="flex-1 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      />
+                      <button
+                        onClick={() => {
+                          if (!whitelistInput.trim()) return;
+                          void runAction(async () => {
+                            const res = await api.hostAddWhitelist(whitelistInput.trim());
+                            setWhitelistInput("");
+                            return res;
+                          });
+                        }}
+                        className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
+                      >
+                        Add
+                      </button>
+                    </div>
+                    {network.whitelist.map((pid) => (
+                      <div
+                        key={pid}
+                        className="py-1 flex items-center justify-between text-xs gap-2"
+                      >
+                        <span className="font-mono text-zinc-300 truncate">{pid}</span>
+                        <button
+                          onClick={() => void runAction(() => api.hostRemoveWhitelist(pid))}
+                          className="text-zinc-500 hover:text-zinc-200 shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-zinc-400">Blocked</div>
+                    {network.blocklist.length === 0 ? (
+                      <div className="text-xs text-zinc-500">No blocked peers.</div>
+                    ) : (
+                      network.blocklist.map((entry) => (
+                        <div
+                          key={entry.peerId}
+                          className="py-1.5 flex items-center justify-between text-xs gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-zinc-200 truncate">{entry.displayName}</div>
+                            <div className="font-mono text-zinc-500 truncate">{entry.peerId}</div>
+                          </div>
+                          <button
+                            onClick={() =>
+                              void runAction(() => api.hostUnblockPeer(entry.peerId))
+                            }
+                            className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 shrink-0"
+                          >
+                            Unblock
+                          </button>
+                        </div>
+                      ))
                     )}
                   </div>
-                )}
+                </div>
+              )}
 
-                {isHost && network.inviteTicket && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-zinc-400">Invite Code</div>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
-                        {network.inviteTicket}
-                      </code>
+              {focus.kind === "settings" && state && focus.tab === "identity" && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Identity
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Manage your display name and Ed25519 Peer ID.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Display Name</div>
+                        <div className="text-xs text-zinc-400">Visible to peers</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={displayNameDraft}
+                          onChange={(e) => setDisplayNameDraft(e.target.value)}
+                          className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                        />
+                        <button
+                          onClick={() =>
+                            void runAction(() => api.updateDisplayName(displayNameDraft))
+                          }
+                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-zinc-100">Peer ID</div>
+                        <div className="text-xs font-mono text-zinc-400 truncate">
+                          {state.identity.peerId}
+                        </div>
+                      </div>
                       <button
-                        onClick={() => copyText("room-invite", network.inviteTicket!)}
-                        className="h-[30px] px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
+                        onClick={() => copyText("settings-pid", state.identity.peerId)}
+                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
                       >
-                        {copiedKey === "room-invite" ? (
+                        {copiedKey === "settings-pid" ? (
                           <>
-                            <IconCheck className="w-3.5 h-3.5" />
+                            <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
                             <span>Copied</span>
                           </>
                         ) : (
@@ -1095,507 +1614,409 @@ export default function App() {
                         )}
                       </button>
                     </div>
-                  </div>
-                )}
 
-                <div className="space-y-1.5">
-                  <div className="text-[11px] text-zinc-400">Online Peers</div>
-                  <div className="divide-y divide-white/[0.06]">
-                    {network.peers.map((peer) => (
-                      <div
-                        key={peer.peerId}
-                        onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
-                        className="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] px-1 rounded transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                          <span className="text-[12.5px] text-zinc-100 truncate">
-                            {peer.displayName}
-                          </span>
-                          {peer.isHost && (
-                            <span className="text-[11px] text-zinc-500">Host</span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-4 text-xs font-mono text-zinc-400 shrink-0">
-                          <span>{peer.virtualIp}</span>
-                          <span className="w-12 text-right">
-                            {peer.pingMs != null ? `${peer.pingMs}ms` : "—"}
-                          </span>
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Regenerate Peer ID</div>
+                        <div className="text-xs text-zinc-400">
+                          Generates a fresh Ed25519 keypair
                         </div>
                       </div>
-                    ))}
+                      <button
+                        onClick={() => setModalPrompt({ kind: "regenIdentity" })}
+                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                      >
+                        Regenerate
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {focus.kind === "peer" && selectedPeer && network && (
-              <div className="space-y-5">
-                <div>
-                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                    {selectedPeer.displayName}
-                  </h1>
-                  <p className="text-[12px] text-zinc-400 mt-1">
-                    {selectedPeer.isHost ? "Room Host" : "Connected Peer"} •{" "}
-                    {formatNatPath(selectedPeer.natPath)}
-                  </p>
-                </div>
-
-                <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                  <div className="py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-zinc-400">Virtual IP</span>
-                    <button
-                      onClick={() => copyText("peer-vip", selectedPeer.virtualIp)}
-                      className="font-mono text-zinc-100 hover:text-white inline-flex items-center gap-1.5"
-                    >
-                      <span>{selectedPeer.virtualIp}</span>
-                      {copiedKey === "peer-vip" ? (
-                        <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <IconCopy className="w-3.5 h-3.5 text-zinc-500" />
-                      )}
-                    </button>
+              {focus.kind === "settings" && state && focus.tab === "driver" && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Adapter & Driver
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Configure Wintun virtual network interface and Windows firewall rules.
+                    </p>
                   </div>
 
-                  <div className="py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-zinc-400 shrink-0">Peer ID</span>
-                    <button
-                      onClick={() => copyText("peer-pid", selectedPeer.peerId)}
-                      className="font-mono text-zinc-300 hover:text-white inline-flex items-center gap-1.5 min-w-0 truncate"
-                    >
-                      <span className="truncate">{selectedPeer.peerId}</span>
-                      {copiedKey === "peer-pid" ? (
-                        <IconCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      ) : (
-                        <IconCopy className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="py-2.5 flex items-center justify-between">
-                    <span className="text-zinc-400">Latency</span>
-                    <span className="font-mono text-zinc-200">
-                      {selectedPeer.pingMs != null ? `${selectedPeer.pingMs} ms` : "—"}
-                    </span>
-                  </div>
-
-                  <div className="py-2.5 flex items-center justify-between">
-                    <span className="text-zinc-400">Traffic</span>
-                    <span className="font-mono text-zinc-300">
-                      {formatBytes(selectedPeer.rxBytes)} down •{" "}
-                      {formatBytes(selectedPeer.txBytes)} up
-                    </span>
-                  </div>
-                </div>
-
-                {isHost && !selectedPeer.isHost && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      onClick={() => {
-                        void runAction(() => api.hostKickPeer(selectedPeer.peerId));
-                        setFocus({ kind: "room" });
-                      }}
-                      className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200"
-                    >
-                      <IconKick className="w-3.5 h-3.5" />
-                      <span>Kick</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        void runAction(() => api.hostBlockPeer(selectedPeer.peerId));
-                        setFocus({ kind: "room" });
-                      }}
-                      className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-[#452227] hover:bg-[#572b31] border border-[#6e343c] text-xs text-[#f8d7da]"
-                    >
-                      <IconBlock className="w-3.5 h-3.5" />
-                      <span>Block</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {focus.kind === "controls" && isHost && network && (
-              <div className="space-y-5">
-                <div>
-                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                    Room Controls
-                  </h1>
-                  <p className="text-[12px] text-zinc-400 mt-1">
-                    Manage access, password, whitelist, and blocked peers live.
-                  </p>
-                </div>
-
-                <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-zinc-100">Password</div>
-                      <div className="text-xs text-zinc-400">
-                        {network.lobbyInfo.hasPassword ? "Protected" : "Open"}
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-zinc-100">Wintun Driver</div>
+                        <div className="text-xs font-mono text-zinc-400 truncate max-w-[240px]">
+                          {state.driver.wintunPath ?? "Not installed"}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => void runAction(api.pickWintunDll)}
+                          className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        >
+                          <IconFolder className="w-3.5 h-3.5" />
+                          <span>Browse</span>
+                        </button>
+                        <button
+                          disabled={downloadingWintun}
+                          onClick={() => void handleDownloadWintun()}
+                          className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs disabled:opacity-50"
+                        >
+                          <IconDownload className="w-3.5 h-3.5" />
+                          <span>{downloadingWintun ? "Installing..." : "Install"}</span>
+                        </button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="password"
-                        value={newRoomPassword}
-                        onChange={(e) => setNewRoomPassword(e.target.value)}
-                        placeholder="New password"
-                        className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                      />
-                      <button
-                        onClick={() => {
-                          void runAction(async () => {
-                            const res = await api.hostSetPassword(
-                              newRoomPassword.trim() ? newRoomPassword : null,
-                            );
-                            setNewRoomPassword("");
-                            return res;
-                          });
-                        }}
-                        className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
-                      >
-                        Update
-                      </button>
-                      {network.lobbyInfo.hasPassword && (
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Administrator Access</div>
+                        <div className="text-xs text-zinc-400">
+                          {state.driver.isAdmin ? "Elevated" : "Required to create Wintun NIC"}
+                        </div>
+                      </div>
+                      {!state.driver.isAdmin && (
                         <button
-                          onClick={() => void runAction(() => api.hostSetPassword(null))}
-                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs"
+                          onClick={() => void handleRelaunchAdmin()}
+                          className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                         >
-                          Clear
+                          <IconShield className="w-3.5 h-3.5" />
+                          <span>Restart as Admin</span>
                         </button>
                       )}
                     </div>
-                  </div>
 
-                  <div className="py-3 flex items-center justify-between">
-                    <div>
-                      <div className="text-zinc-100">Lock Room</div>
-                      <div className="text-xs text-zinc-400">Stop new joins</div>
-                    </div>
-                    <button
-                      onClick={() =>
-                        void runAction(() => api.hostSetLocked(!network.lobbyInfo.locked))
-                      }
-                      className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
-                    >
-                      {network.lobbyInfo.locked ? (
-                        <>
-                          <IconLock className="w-3.5 h-3.5" />
-                          <span>Locked</span>
-                        </>
-                      ) : (
-                        <>
-                          <IconUnlock className="w-3.5 h-3.5" />
-                          <span>Unlocked</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <div
-                    onClick={() =>
-                      void runAction(() =>
-                        api.hostSetWhitelistOnly(!network.lobbyInfo.whitelistOnly),
-                      )
-                    }
-                    className="py-3 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-zinc-100">Whitelist Only</div>
-                      <div className="text-xs text-zinc-400">
-                        Restrict joins to listed Peer IDs
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Adapter Name</div>
+                        <div className="text-xs text-zinc-400">Interface name in Windows</div>
                       </div>
-                    </div>
-                    <CustomCheckbox
-                      checked={network.lobbyInfo.whitelistOnly}
-                      onChange={(next) =>
-                        void runAction(() => api.hostSetWhitelistOnly(next))
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2.5">
-                  <div className="text-[11px] text-zinc-400">Whitelist</div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={whitelistInput}
-                      onChange={(e) => setWhitelistInput(e.target.value)}
-                      placeholder="pb_..."
-                      className="flex-1 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
-                    />
-                    <button
-                      onClick={() => {
-                        if (!whitelistInput.trim()) return;
-                        void runAction(async () => {
-                          const res = await api.hostAddWhitelist(whitelistInput.trim());
-                          setWhitelistInput("");
-                          return res;
-                        });
-                      }}
-                      className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
-                    >
-                      Add
-                    </button>
-                  </div>
-                  {network.whitelist.map((pid) => (
-                    <div
-                      key={pid}
-                      className="py-1 flex items-center justify-between text-xs gap-2"
-                    >
-                      <span className="font-mono text-zinc-300 truncate">{pid}</span>
-                      <button
-                        onClick={() => void runAction(() => api.hostRemoveWhitelist(pid))}
-                        className="text-zinc-500 hover:text-zinc-200 shrink-0"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-[11px] text-zinc-400">Blocked</div>
-                  {network.blocklist.length === 0 ? (
-                    <div className="text-xs text-zinc-500">No blocked peers.</div>
-                  ) : (
-                    network.blocklist.map((entry) => (
-                      <div
-                        key={entry.peerId}
-                        className="py-1.5 flex items-center justify-between text-xs gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-zinc-200 truncate">{entry.displayName}</div>
-                          <div className="font-mono text-zinc-500 truncate">{entry.peerId}</div>
-                        </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={adapterNameDraft}
+                          onChange={(e) => setAdapterNameDraft(e.target.value)}
+                          className="w-32 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                        />
                         <button
                           onClick={() =>
-                            void runAction(() => api.hostUnblockPeer(entry.peerId))
+                            void patchSettings({ adapterName: adapterNameDraft })
                           }
-                          className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 shrink-0"
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                         >
-                          Unblock
+                          Apply
                         </button>
                       </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
-
-            {focus.kind === "settings" && state && (
-              <div className="space-y-5">
-                <div>
-                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                    Settings
-                  </h1>
-                  <p className="text-[12px] text-zinc-400 mt-1">
-                    Identity, Wintun virtual adapter driver, and NAT preferences.
-                  </p>
-                </div>
-
-                <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-zinc-100">Display Name</div>
-                      <div className="text-xs text-zinc-400">Visible to peers</div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={displayNameDraft}
-                        onChange={(e) => setDisplayNameDraft(e.target.value)}
-                        className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
-                      />
-                      <button
-                        onClick={() =>
-                          void runAction(() => api.updateDisplayName(displayNameDraft))
-                        }
-                        className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-zinc-100">Peer ID</div>
-                      <div className="text-xs font-mono text-zinc-400 truncate">
-                        {state.identity.peerId}
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Interface Metric</div>
+                        <div className="text-xs text-zinc-400">
+                          Lower priority prioritizes LAN broadcasts (5 recommended)
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={999}
+                          value={metricDraft}
+                          onChange={(e) => setMetricDraft(e.target.value)}
+                          className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
+                        />
+                        <button
+                          onClick={() =>
+                            void patchSettings({
+                              interfaceMetric: Math.max(
+                                1,
+                                Math.min(999, Number(metricDraft) || 5),
+                              ),
+                            })
+                          }
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        >
+                          Apply
+                        </button>
                       </div>
                     </div>
-                    <button
-                      onClick={() => copyText("settings-pid", state.identity.peerId)}
-                      className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
+
+                    <div
+                      onClick={() =>
+                        void patchSettings({
+                          allowFirewallRule: !state.settings.allowFirewallRule,
+                        })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
                     >
-                      {copiedKey === "settings-pid" ? (
-                        <>
-                          <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <span>Copy</span>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-zinc-100">Wintun Driver</div>
-                      <div className="text-xs font-mono text-zinc-400 truncate max-w-[240px]">
-                        {state.driver.wintunPath ?? "Not installed"}
+                      <div>
+                        <div className="text-zinc-100">Virtual Subnet Firewall Rule</div>
+                        <div className="text-xs text-zinc-400">
+                          Automatically allow inbound traffic on 100.88.0.0/24
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => void runAction(api.pickWintunDll)}
-                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
-                      >
-                        <IconFolder className="w-3.5 h-3.5" />
-                        <span>Browse</span>
-                      </button>
-                      <button
-                        disabled={downloadingWintun}
-                        onClick={() => void handleDownloadWintun()}
-                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs disabled:opacity-50"
-                      >
-                        <IconDownload className="w-3.5 h-3.5" />
-                        <span>{downloadingWintun ? "Installing..." : "Install"}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-zinc-100">Administrator Access</div>
-                      <div className="text-xs text-zinc-400">
-                        {state.driver.isAdmin ? "Elevated" : "Required to create Wintun NIC"}
-                      </div>
-                    </div>
-                    {!state.driver.isAdmin && (
-                      <button
-                        onClick={() => void handleRelaunchAdmin()}
-                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
-                      >
-                        <IconShield className="w-3.5 h-3.5" />
-                        <span>Restart as Admin</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div
-                    onClick={() => {
-                      const val = !upnpDraft;
-                      setUpnpDraft(val);
-                      void runAction(() =>
-                        api.updateSettings(
-                          stunDraft,
-                          val,
-                          Number(bindPortDraft) || 0,
-                          state.settings.wintunDllPath ?? null,
-                        ),
-                      );
-                    }}
-                    className="py-3 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-zinc-100">Auto UPnP Port Mapping</div>
-                      <div className="text-xs text-zinc-400">
-                        Forward UDP port on router automatically
-                      </div>
-                    </div>
-                    <CustomCheckbox
-                      checked={upnpDraft}
-                      onChange={(val) => {
-                        setUpnpDraft(val);
-                        void runAction(() =>
-                          api.updateSettings(
-                            stunDraft,
-                            val,
-                            Number(bindPortDraft) || 0,
-                            state.settings.wintunDllPath ?? null,
-                          ),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div
-                    onClick={() => {
-                      const val = !stunDraft;
-                      setStunDraft(val);
-                      void runAction(() =>
-                        api.updateSettings(
-                          val,
-                          upnpDraft,
-                          Number(bindPortDraft) || 0,
-                          state.settings.wintunDllPath ?? null,
-                        ),
-                      );
-                    }}
-                    className="py-3 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <div className="text-zinc-100">STUN Public IP</div>
-                      <div className="text-xs text-zinc-400">
-                        Discover external UDP address
-                      </div>
-                    </div>
-                    <CustomCheckbox
-                      checked={stunDraft}
-                      onChange={(val) => {
-                        setStunDraft(val);
-                        void runAction(() =>
-                          api.updateSettings(
-                            val,
-                            upnpDraft,
-                            Number(bindPortDraft) || 0,
-                            state.settings.wintunDllPath ?? null,
-                          ),
-                        );
-                      }}
-                    />
-                  </div>
-
-                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="text-zinc-100">UDP Host Port</div>
-                      <div className="text-xs text-zinc-400">0 = Automatic</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={65535}
-                        value={bindPortDraft}
-                        onChange={(e) => setBindPortDraft(e.target.value)}
-                        className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
+                      <CustomCheckbox
+                        checked={state.settings.allowFirewallRule}
+                        onChange={(val) => void patchSettings({ allowFirewallRule: val })}
                       />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {focus.kind === "settings" && state && focus.tab === "network" && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Network & NAT
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Configure NAT traversal, UDP port binding, and default room size.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div
+                      onClick={() =>
+                        void patchSettings({ upnpEnabled: !state.settings.upnpEnabled })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">Auto UPnP Port Mapping</div>
+                        <div className="text-xs text-zinc-400">
+                          Forward UDP port on router automatically
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={state.settings.upnpEnabled}
+                        onChange={(val) => void patchSettings({ upnpEnabled: val })}
+                      />
+                    </div>
+
+                    <div
+                      onClick={() =>
+                        void patchSettings({ stunEnabled: !state.settings.stunEnabled })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">STUN Public IP</div>
+                        <div className="text-xs text-zinc-400">
+                          Discover external UDP address for invites
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={state.settings.stunEnabled}
+                        onChange={(val) => void patchSettings({ stunEnabled: val })}
+                      />
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">UDP Host Port</div>
+                        <div className="text-xs text-zinc-400">0 = Automatic</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={65535}
+                          value={bindPortDraft}
+                          onChange={(e) => setBindPortDraft(e.target.value)}
+                          className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
+                        />
+                        <button
+                          onClick={() =>
+                            void patchSettings({
+                              bindPort: Math.max(
+                                0,
+                                Math.min(65535, Number(bindPortDraft) || 0),
+                              ),
+                            })
+                          }
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Default Max Peers</div>
+                        <div className="text-xs text-zinc-400">
+                          Pre-selected capacity when hosting rooms
+                        </div>
+                      </div>
+                      <div className="w-32">
+                        <CustomSelect
+                          value={state.settings.defaultMaxPlayers}
+                          options={MAX_PEERS_OPTIONS}
+                          onChange={(val) => {
+                            setHostMaxPlayers(val);
+                            void patchSettings({ defaultMaxPlayers: val });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {focus.kind === "settings" && state && focus.tab === "appearance" && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Appearance & Toasts
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Window glass style, error notifications, and saved room history.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Sidebar Backdrop</div>
+                        <div className="text-xs text-zinc-400">
+                          Smooth Mica (no grain) or Frosted Acrylic
+                        </div>
+                      </div>
+                      <div className="w-40">
+                        <CustomSelect
+                          value={state.settings.backdropStyle}
+                          options={BACKDROP_OPTIONS}
+                          onChange={(val) => void patchSettings({ backdropStyle: val })}
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={() =>
+                        void patchSettings({ toastEnabled: !state.settings.toastEnabled })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">Error Pill Notifications</div>
+                        <div className="text-xs text-zinc-400">
+                          Show expandable top-center pill on errors
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={state.settings.toastEnabled}
+                        onChange={(val) => void patchSettings({ toastEnabled: val })}
+                      />
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Toast Auto-Dismiss</div>
+                        <div className="text-xs text-zinc-400">
+                          Delay before compact pill hides
+                        </div>
+                      </div>
+                      <div className="w-36">
+                        <CustomSelect
+                          value={state.settings.toastDurationMs}
+                          options={TOAST_DURATION_OPTIONS}
+                          onChange={(val) => void patchSettings({ toastDurationMs: val })}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Preview Toast</div>
+                        <div className="text-xs text-zinc-400">
+                          Test drop-down pill and expanded view
+                        </div>
+                      </div>
                       <button
+                        type="button"
                         onClick={() =>
-                          void runAction(() =>
-                            api.updateSettings(
-                              stunDraft,
-                              upnpDraft,
-                              Math.max(0, Math.min(65535, Number(bindPortDraft) || 0)),
-                              state.settings.wintunDllPath ?? null,
-                            ),
+                          notify(
+                            "error",
+                            "Sample error notification — click the pill to inspect longer messages cleanly.",
+                            true,
                           )
                         }
                         className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
-                        Apply
+                        Test Pill
+                      </button>
+                    </div>
+
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="text-zinc-100">Recent Rooms</div>
+                        <div className="text-xs text-zinc-400">
+                          {state.recentRooms.length} saved entries
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={state.recentRooms.length === 0}
+                        onClick={() => void runAction(api.clearRecentRooms)}
+                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 disabled:opacity-40"
+                      >
+                        Clear History
                       </button>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      )}
+
+      <ConfirmModal
+        open={modalPrompt !== null}
+        title={
+          modalPrompt?.kind === "block"
+            ? `Block ${modalPrompt.peer.displayName}`
+            : modalPrompt?.kind === "kick"
+              ? `Kick ${modalPrompt.peer.displayName}`
+              : "Regenerate Peer ID"
+        }
+        description={
+          modalPrompt?.kind === "block"
+            ? "Removes this peer immediately and prevents them from rejoining this room."
+            : modalPrompt?.kind === "kick"
+              ? "Disconnects this peer from the current session."
+              : "Creates a new Ed25519 keypair and closes any active room. You will need to be re-added to whitelists."
+        }
+        confirmLabel={
+          modalPrompt?.kind === "block"
+            ? "Block Peer"
+            : modalPrompt?.kind === "kick"
+              ? "Kick Peer"
+              : "Regenerate"
+        }
+        danger={modalPrompt?.kind === "block"}
+        withInput={modalPrompt?.kind === "kick" || modalPrompt?.kind === "block"}
+        onCancel={() => setModalPrompt(null)}
+        onConfirm={(value) => {
+          const prompt = modalPrompt;
+          setModalPrompt(null);
+          if (!prompt) return;
+          if (prompt.kind === "regenIdentity") {
+            void runAction(api.regenerateIdentity);
+            return;
+          }
+          void runAction(() =>
+            prompt.kind === "block"
+              ? api.hostBlockPeer(prompt.peer.peerId, value || undefined)
+              : api.hostKickPeer(prompt.peer.peerId, value || undefined),
+          );
+          setFocus({ kind: "room" });
+        }}
+      />
     </div>
   );
 }

@@ -1,12 +1,12 @@
 use crate::state::{
-    app_data_dir, is_elevated, ActiveSession, AppStateSnapshot, GuestRuntime, HostRuntime, NicMode,
-    PeerBusState,
+    app_data_dir, is_elevated, ActiveSession, AppSettings, AppStateSnapshot, GuestRuntime,
+    HostRuntime, NicMode, PeerBusState,
 };
 use peerbus_node::{loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub, InviteTicket};
 #[cfg(windows)]
 use peerbus_node::{locate_wintun_dll, WintunNic, WintunNicConfig};
 use peerbus_proto::{
-    identity::{sanitize_display_name, PeerId},
+    identity::{sanitize_display_name, PeerId, PeerIdentity},
     lobby::LobbyVisibility,
 };
 #[cfg(windows)]
@@ -14,7 +14,7 @@ use peerbus_proto::lobby::DEFAULT_SUBNET_MASK;
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use tauri::State;
+use tauri::{Manager, State};
 
 #[tauri::command]
 pub async fn get_app_state(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
@@ -34,20 +34,47 @@ pub async fn update_display_name(
 }
 
 #[tauri::command]
+pub async fn regenerate_identity(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.stop_active().await;
+    let name = guard.identity.display_name.clone();
+    guard.identity = PeerIdentity::generate(name);
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
 pub async fn update_settings(
-    stun_enabled: bool,
-    upnp_enabled: bool,
-    bind_port: u16,
-    wintun_dll_path: Option<String>,
+    mut settings: AppSettings,
+    app: tauri::AppHandle,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
-    let mut guard = state.0.lock().await;
-    guard.settings.stun_enabled = stun_enabled;
-    guard.settings.upnp_enabled = upnp_enabled;
-    guard.settings.bind_port = bind_port;
-    guard.settings.wintun_dll_path = wintun_dll_path
+    settings.wintun_dll_path = settings
+        .wintun_dll_path
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
+    let clean_adapter = settings.adapter_name.trim();
+    settings.adapter_name = if clean_adapter.is_empty() {
+        "PeerBus".into()
+    } else {
+        clean_adapter.chars().take(32).collect()
+    };
+    settings.interface_metric = settings.interface_metric.clamp(1, 999);
+    settings.default_max_players = settings.default_max_players.clamp(2, 64);
+    settings.backdrop_style = if settings.backdrop_style == "acrylic" {
+        "acrylic".into()
+    } else {
+        "mica".into()
+    };
+    settings.toast_duration_ms = settings.toast_duration_ms.clamp(1500, 15000);
+
+    #[cfg(target_os = "windows")]
+    if let Some(window) = app.get_webview_window("main") {
+        crate::apply_native_frosted_backdrop(&window, &settings.backdrop_style);
+    }
+
+    let mut guard = state.0.lock().await;
+    guard.settings = settings;
     guard.save_config();
     Ok(guard.snapshot().await)
 }
@@ -121,7 +148,8 @@ pub async fn download_wintun_driver(
 }
 
 #[tauri::command]
-pub async fn relaunch_as_admin() -> Result<(), String> {
+pub async fn relaunch_as_admin(state: State<'_, PeerBusState>) -> Result<(), String> {
+    state.0.lock().await.stop_active().await;
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -180,6 +208,7 @@ pub async fn host_lobby(
     let (tun, wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
         Ipv4Addr::new(100, 88, 0, 1),
         custom_dll,
+        &guard.settings,
     );
 
     let bind_addr: SocketAddr = format!("0.0.0.0:{}", guard.settings.bind_port)
@@ -254,6 +283,7 @@ pub async fn join_lobby(
     let (tun, mut wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
         Ipv4Addr::new(100, 88, 0, 254),
         custom_dll,
+        &guard.settings,
     );
 
     let cfg = GuestConfig::from_invite(
@@ -455,10 +485,19 @@ pub async fn remove_recent_room(
     Ok(guard.snapshot().await)
 }
 
+#[tauri::command]
+pub async fn clear_recent_rooms(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.recent_rooms.clear();
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
 #[cfg(windows)]
 fn open_nic(
     initial_ip: Ipv4Addr,
     custom_dll: Option<&Path>,
+    settings: &AppSettings,
 ) -> (
     peerbus_node::TunIO,
     Option<WintunNic>,
@@ -479,8 +518,11 @@ fn open_nic(
                 );
             }
             let cfg = WintunNicConfig {
+                adapter_name: settings.adapter_name.clone(),
                 dll_path: Some(path),
                 virtual_ip: initial_ip,
+                metric: settings.interface_metric.clamp(1, 999),
+                allow_subnet_firewall: settings.allow_firewall_rule,
                 ..Default::default()
             };
             match WintunNic::start(cfg) {
@@ -514,6 +556,7 @@ fn open_nic(
 fn open_nic(
     _initial_ip: Ipv4Addr,
     _custom_dll: Option<&Path>,
+    _settings: &AppSettings,
 ) -> (
     peerbus_node::TunIO,
     Option<peerbus_node::AppNicHandle>,

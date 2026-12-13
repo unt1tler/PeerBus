@@ -26,8 +26,23 @@ body,
   }
 }
 
+@keyframes toastDrop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 .panel-enter {
   animation: panelFade 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toast-enter {
+  animation: toastDrop 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 ::-webkit-scrollbar {

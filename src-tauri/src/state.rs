@@ -20,6 +20,44 @@ pub struct AppSettings {
     pub bind_port: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wintun_dll_path: Option<String>,
+    #[serde(default = "default_adapter_name")]
+    pub adapter_name: String,
+    #[serde(default = "default_metric")]
+    pub interface_metric: u32,
+    #[serde(default = "default_true")]
+    pub allow_firewall_rule: bool,
+    #[serde(default = "default_max_players")]
+    pub default_max_players: u16,
+    #[serde(default = "default_backdrop_style")]
+    pub backdrop_style: String,
+    #[serde(default = "default_true")]
+    pub toast_enabled: bool,
+    #[serde(default = "default_toast_duration")]
+    pub toast_duration_ms: u32,
+}
+
+fn default_adapter_name() -> String {
+    "PeerBus".into()
+}
+
+fn default_metric() -> u32 {
+    5
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_max_players() -> u16 {
+    8
+}
+
+fn default_backdrop_style() -> String {
+    "mica".into()
+}
+
+fn default_toast_duration() -> u32 {
+    3500
 }
 
 impl Default for AppSettings {
@@ -29,6 +67,13 @@ impl Default for AppSettings {
             upnp_enabled: true,
             bind_port: 0,
             wintun_dll_path: None,
+            adapter_name: default_adapter_name(),
+            interface_metric: default_metric(),
+            allow_firewall_rule: true,
+            default_max_players: default_max_players(),
+            backdrop_style: default_backdrop_style(),
+            toast_enabled: true,
+            toast_duration_ms: default_toast_duration(),
         }
     }
 }

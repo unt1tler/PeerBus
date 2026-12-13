@@ -3,6 +3,13 @@ export interface AppSettings {
   upnpEnabled: boolean;
   bindPort: number;
   wintunDllPath?: string | null;
+  adapterName: string;
+  interfaceMetric: number;
+  allowFirewallRule: boolean;
+  defaultMaxPlayers: number;
+  backdropStyle: "mica" | "acrylic" | string;
+  toastEnabled: boolean;
+  toastDurationMs: number;
 }
 
 export interface RecentRoom {
