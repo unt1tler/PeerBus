@@ -15,8 +15,8 @@ export function CustomCheckbox({ checked, onChange }: CustomCheckboxProps) {
       onClick={() => onChange(!checked)}
       className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors shrink-0 ${
         checked
-          ? "bg-zinc-100 border-zinc-100 text-[#1e1d22]"
-          : "bg-[#1e1d22]/90 border-white/[0.16] hover:border-white/[0.3] text-transparent"
+          ? "bg-zinc-100 border-zinc-100 text-[#1d1c21]"
+          : "bg-[#1e1d22] border-white/[0.18] hover:border-white/[0.34] text-transparent"
       }`}
     >
       <RiCheckLine className="w-3 h-3" />
@@ -68,7 +68,7 @@ export function CustomSelect<T extends string | number>({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] hover:border-white/[0.16] text-[13px] text-zinc-100 flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-white/25"
+        className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] hover:border-white/[0.16] text-[13px] font-normal text-zinc-100 flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-white/25"
       >
         <span>{active?.label ?? String(value)}</span>
         <RiArrowDownSLine
@@ -88,9 +88,9 @@ export function CustomSelect<T extends string | number>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`w-full px-3 py-1.5 text-[12px] flex items-center justify-between transition-colors ${
+                className={`w-full px-3 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
                   isSelected
-                    ? "bg-white/[0.1] text-white font-medium"
+                    ? "bg-white/[0.1] text-white"
                     : "text-zinc-300 hover:bg-white/[0.06]"
                 }`}
               >
