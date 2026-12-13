@@ -1,0 +1,539 @@
+use crate::state::{
+    app_data_dir, is_elevated, ActiveSession, AppStateSnapshot, GuestRuntime, HostRuntime, NicMode,
+    PeerBusState,
+};
+use peerbus_node::{loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub, InviteTicket};
+#[cfg(windows)]
+use peerbus_node::{locate_wintun_dll, WintunNic, WintunNicConfig};
+use peerbus_proto::{
+    identity::{sanitize_display_name, PeerId},
+    lobby::LobbyVisibility,
+};
+#[cfg(windows)]
+use peerbus_proto::lobby::DEFAULT_SUBNET_MASK;
+use std::io::Read;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use tauri::State;
+
+#[tauri::command]
+pub async fn get_app_state(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn update_display_name(
+    name: String,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.identity.display_name = sanitize_display_name(name);
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn update_settings(
+    stun_enabled: bool,
+    upnp_enabled: bool,
+    bind_port: u16,
+    wintun_dll_path: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.settings.stun_enabled = stun_enabled;
+    guard.settings.upnp_enabled = upnp_enabled;
+    guard.settings.bind_port = bind_port;
+    guard.settings.wintun_dll_path = wintun_dll_path
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn pick_wintun_dll(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Locate wintun.dll")
+            .add_filter("Dynamic Link Library", &["dll"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut guard = state.0.lock().await;
+    if let Some(path) = picked {
+        guard.settings.wintun_dll_path = Some(path.to_string_lossy().to_string());
+        guard.save_config();
+    }
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn download_wintun_driver(
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let dest_dir = app_data_dir();
+    std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let dest_dll = dest_dir.join("wintun.dll");
+
+    let arch_folder = if cfg!(target_arch = "aarch64") {
+        "wintun/bin/arm64/wintun.dll"
+    } else if cfg!(target_arch = "x86") {
+        "wintun/bin/x86/wintun.dll"
+    } else {
+        "wintun/bin/amd64/wintun.dll"
+    };
+
+    let bytes = reqwest::get("https://www.wintun.net/builds/wintun-0.14.1.zip")
+        .await
+        .map_err(|e| format!("Failed to download Wintun: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Wintun download returned error: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading Wintun archive: {e}"))?;
+
+    let dll_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let cursor = std::io::Cursor::new(bytes);
+        let mut archive =
+            zip::ZipArchive::new(cursor).map_err(|e| format!("Invalid Wintun zip: {e}"))?;
+        let mut entry = archive
+            .by_name(arch_folder)
+            .map_err(|_| format!("Missing {arch_folder} inside archive"))?;
+        let mut out = Vec::with_capacity(entry.size() as usize);
+        entry
+            .read_to_end(&mut out)
+            .map_err(|e| format!("Failed extracting wintun.dll: {e}"))?;
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    std::fs::write(&dest_dll, dll_bytes).map_err(|e| format!("Failed saving wintun.dll: {e}"))?;
+
+    let mut guard = state.0.lock().await;
+    guard.settings.wintun_dll_path = Some(dest_dll.to_string_lossy().to_string());
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn relaunch_as_admin() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let verb: Vec<u16> = "runas\0".encode_utf16().collect();
+        let file: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res as isize) <= 32 {
+            return Err("Elevation was cancelled or failed.".into());
+        }
+        std::process::exit(0);
+    }
+    #[cfg(not(windows))]
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn host_lobby(
+    name: String,
+    password: Option<String>,
+    max_players: u16,
+    whitelist_only: bool,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.stop_active().await;
+
+    let clean_name = {
+        let t = name.trim();
+        if t.is_empty() {
+            format!("{}'s Room", guard.identity.display_name)
+        } else {
+            t.chars().take(48).collect()
+        }
+    };
+
+    let custom_dll = guard
+        .settings
+        .wintun_dll_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+
+    let (tun, wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
+        Ipv4Addr::new(100, 88, 0, 1),
+        custom_dll,
+    );
+
+    let bind_addr: SocketAddr = format!("0.0.0.0:{}", guard.settings.bind_port)
+        .parse()
+        .map_err(|e| format!("Invalid bind port: {e}"))?;
+
+    let cfg = HostConfig {
+        lobby_id: format!("pb-{}", uuid_short()),
+        name: clean_name.clone(),
+        game: None,
+        tags: Vec::new(),
+        visibility: LobbyVisibility::Private,
+        password: password.filter(|p| !p.trim().is_empty()),
+        max_players: max_players.clamp(2, 64),
+        bind_addr,
+        enable_stun: guard.settings.stun_enabled,
+        enable_upnp: guard.settings.upnp_enabled,
+    };
+
+    let identity = guard.identity.clone();
+    let handle = match HostHub::start(identity, cfg, tun).await {
+        Ok(h) => h,
+        Err(err) => {
+            #[cfg(windows)]
+            if let Some(nic) = wintun_nic {
+                nic.shutdown().await;
+            }
+            return Err(err.to_string());
+        }
+    };
+
+    if whitelist_only {
+        let _ = handle.set_whitelist_only(true).await;
+    }
+
+    let info = handle.lobby_info().await.ok();
+    let invite_ticket = handle.invite_ticket().await.ok();
+    if let Some(info) = info {
+        guard.push_recent(info.lobby_id, clean_name, "host", invite_ticket);
+    }
+
+    guard.session = ActiveSession::Host(HostRuntime {
+        handle,
+        #[cfg(windows)]
+        nic: wintun_nic,
+        _fallback_nic: fallback_nic,
+        nic_mode,
+        nic_note,
+    });
+
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn join_lobby(
+    invite_code: String,
+    password: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let ticket = InviteTicket::decode(&invite_code).map_err(|e| e.to_string())?;
+    let mut guard = state.0.lock().await;
+    guard.stop_active().await;
+
+    let custom_dll = guard
+        .settings
+        .wintun_dll_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(Path::new);
+
+    #[allow(unused_mut)]
+    let (tun, mut wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
+        Ipv4Addr::new(100, 88, 0, 254),
+        custom_dll,
+    );
+
+    let cfg = GuestConfig::from_invite(
+        ticket.clone(),
+        password.filter(|p| !p.trim().is_empty()),
+    );
+    let identity = guard.identity.clone();
+    let handle = match GuestNode::connect(identity, cfg, tun).await {
+        Ok(h) => h,
+        Err(err) => {
+            #[cfg(windows)]
+            if let Some(nic) = wintun_nic {
+                nic.shutdown().await;
+            }
+            return Err(err.to_string());
+        }
+    };
+
+    #[cfg(windows)]
+    if let Some(ref mut nic) = wintun_nic {
+        let _ = nic.set_virtual_ip(handle.assigned_ip(), DEFAULT_SUBNET_MASK);
+    }
+
+    let room_name = if ticket.lobby_name.trim().is_empty() {
+        ticket.lobby_id.clone()
+    } else {
+        ticket.lobby_name.clone()
+    };
+
+    guard.push_recent(
+        ticket.lobby_id,
+        room_name.clone(),
+        "guest",
+        Some(invite_code.trim().to_owned()),
+    );
+
+    guard.session = ActiveSession::Guest(GuestRuntime {
+        handle,
+        #[cfg(windows)]
+        nic: wintun_nic,
+        _fallback_nic: fallback_nic,
+        nic_mode,
+        nic_note,
+        room_name,
+    });
+
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn leave_network(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.stop_active().await;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_set_password(
+    password: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .set_password(password)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_set_locked(
+    locked: bool,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle.set_locked(locked).await.map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_set_whitelist_only(
+    enabled: bool,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .set_whitelist_only(enabled)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_add_whitelist(
+    peer_id: String,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let pid = PeerId(peer_id.trim().to_owned());
+    if !pid.is_valid_format() {
+        return Err("Invalid Peer ID (expected pb_...).".into());
+    }
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .add_whitelist(pid)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_remove_whitelist(
+    peer_id: String,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .remove_whitelist(PeerId(peer_id))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_kick_peer(
+    peer_id: String,
+    reason: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .kick_peer(PeerId(peer_id), reason.unwrap_or_else(|| "Kicked by host".into()))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_block_peer(
+    peer_id: String,
+    reason: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .block_peer(
+            PeerId(peer_id),
+            reason.unwrap_or_else(|| "Blocked by host".into()),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn host_unblock_peer(
+    peer_id: String,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let guard = state.0.lock().await;
+    let ActiveSession::Host(ref rt) = guard.session else {
+        return Err("Not currently hosting a room.".into());
+    };
+    rt.handle
+        .unblock_peer(PeerId(peer_id))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn remove_recent_room(
+    lobby_id: String,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    guard.recent_rooms.retain(|r| r.lobby_id != lobby_id);
+    guard.save_config();
+    Ok(guard.snapshot().await)
+}
+
+#[cfg(windows)]
+fn open_nic(
+    initial_ip: Ipv4Addr,
+    custom_dll: Option<&Path>,
+) -> (
+    peerbus_node::TunIO,
+    Option<WintunNic>,
+    Option<peerbus_node::AppNicHandle>,
+    NicMode,
+    Option<String>,
+) {
+    match locate_wintun_dll(custom_dll) {
+        Ok(path) => {
+            if !is_elevated() {
+                let (tun, fallback) = loopback_nic(256);
+                return (
+                    tun,
+                    None,
+                    Some(fallback),
+                    NicMode::Userspace,
+                    Some("Run as Administrator to attach the PeerBus virtual adapter.".into()),
+                );
+            }
+            let cfg = WintunNicConfig {
+                dll_path: Some(path),
+                virtual_ip: initial_ip,
+                ..Default::default()
+            };
+            match WintunNic::start(cfg) {
+                Ok((nic, tun)) => (tun, Some(nic), None, NicMode::Wintun, None),
+                Err(err) => {
+                    let (tun, fallback) = loopback_nic(256);
+                    (
+                        tun,
+                        None,
+                        Some(fallback),
+                        NicMode::Userspace,
+                        Some(format!("Virtual adapter unavailable: {err}")),
+                    )
+                }
+            }
+        }
+        Err(_) => {
+            let (tun, fallback) = loopback_nic(256);
+            (
+                tun,
+                None,
+                Some(fallback),
+                NicMode::Userspace,
+                Some("wintun.dll missing — install it in Settings to route LAN games.".into()),
+            )
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn open_nic(
+    _initial_ip: Ipv4Addr,
+    _custom_dll: Option<&Path>,
+) -> (
+    peerbus_node::TunIO,
+    Option<peerbus_node::AppNicHandle>,
+    NicMode,
+    Option<String>,
+) {
+    let _ = is_elevated();
+    let (tun, fallback) = loopback_nic(256);
+    (
+        tun,
+        Some(fallback),
+        NicMode::Userspace,
+        Some("Running in userspace tunnel mode.".into()),
+    )
+}
+
+fn uuid_short() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{:x}", nanos & 0xFFFF_FFFF)
+}

@@ -1,0 +1,393 @@
+use peerbus_node::{AppNicHandle, GuestHandle, HostHandle};
+#[cfg(windows)]
+use peerbus_node::WintunNic;
+use peerbus_proto::identity::{PeerIdentity, SavedIdentity};
+use peerbus_proto::lobby::{BlockEntry, ConnectedPeerInfo, LobbyInfo};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Mutex;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub stun_enabled: bool,
+    pub upnp_enabled: bool,
+    pub bind_port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wintun_dll_path: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            stun_enabled: true,
+            upnp_enabled: true,
+            bind_port: 0,
+            wintun_dll_path: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRoom {
+    pub lobby_id: String,
+    pub name: String,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_ticket: Option<String>,
+    pub last_used_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedConfig {
+    pub identity: SavedIdentity,
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub recent_rooms: Vec<RecentRoom>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NicMode {
+    None,
+    Wintun,
+    Userspace,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriverStatus {
+    pub wintun_found: bool,
+    pub wintun_path: Option<String>,
+    pub is_admin: bool,
+    pub nic_mode: NicMode,
+    pub nic_note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdentityView {
+    pub peer_id: String,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveNetworkView {
+    pub mode: String,
+    pub is_connected: bool,
+    pub room_name: String,
+    pub virtual_ip: Ipv4Addr,
+    pub host_ip: Ipv4Addr,
+    pub invite_ticket: Option<String>,
+    pub endpoints: Vec<String>,
+    pub lobby_info: LobbyInfo,
+    pub peers: Vec<ConnectedPeerInfo>,
+    pub whitelist: Vec<String>,
+    pub blocklist: Vec<BlockEntry>,
+    pub ping_ms: Option<u32>,
+    pub disconnect_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStateSnapshot {
+    pub identity: IdentityView,
+    pub settings: AppSettings,
+    pub driver: DriverStatus,
+    pub network: Option<ActiveNetworkView>,
+    pub recent_rooms: Vec<RecentRoom>,
+}
+
+pub struct HostRuntime {
+    pub handle: HostHandle,
+    #[cfg(windows)]
+    pub nic: Option<WintunNic>,
+    pub _fallback_nic: Option<AppNicHandle>,
+    pub nic_mode: NicMode,
+    pub nic_note: Option<String>,
+}
+
+pub struct GuestRuntime {
+    pub handle: GuestHandle,
+    #[cfg(windows)]
+    pub nic: Option<WintunNic>,
+    pub _fallback_nic: Option<AppNicHandle>,
+    pub nic_mode: NicMode,
+    pub nic_note: Option<String>,
+    pub room_name: String,
+}
+
+pub enum ActiveSession {
+    None,
+    Host(HostRuntime),
+    Guest(GuestRuntime),
+}
+
+pub struct InnerState {
+    pub config_path: PathBuf,
+    pub identity: PeerIdentity,
+    pub settings: AppSettings,
+    pub recent_rooms: Vec<RecentRoom>,
+    pub session: ActiveSession,
+}
+
+pub struct PeerBusState(pub Mutex<InnerState>);
+
+impl PeerBusState {
+    pub fn load() -> Self {
+        let dir = app_data_dir();
+        let _ = fs::create_dir_all(&dir);
+        let config_path = dir.join("config.json");
+
+        let persisted = fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<PersistedConfig>(&s).ok());
+
+        let (identity, settings, recent_rooms) = match persisted {
+            Some(cfg) => {
+                let id = PeerIdentity::from_saved(&cfg.identity)
+                    .unwrap_or_else(|_| PeerIdentity::generate(default_username()));
+                (id, cfg.settings, cfg.recent_rooms)
+            }
+            None => (
+                PeerIdentity::generate(default_username()),
+                AppSettings::default(),
+                Vec::new(),
+            ),
+        };
+
+        let mut inner = InnerState {
+            config_path,
+            identity,
+            settings,
+            recent_rooms,
+            session: ActiveSession::None,
+        };
+        inner.save_config();
+        Self(Mutex::new(inner))
+    }
+}
+
+impl InnerState {
+    pub fn save_config(&mut self) {
+        let cfg = PersistedConfig {
+            identity: self.identity.to_saved(),
+            settings: self.settings.clone(),
+            recent_rooms: self.recent_rooms.clone(),
+        };
+        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+            let _ = fs::write(&self.config_path, json);
+        }
+    }
+
+    pub fn push_recent(&mut self, lobby_id: String, name: String, role: &str, invite_ticket: Option<String>) {
+        self.recent_rooms.retain(|r| r.lobby_id != lobby_id);
+        self.recent_rooms.insert(
+            0,
+            RecentRoom {
+                lobby_id,
+                name,
+                role: role.to_owned(),
+                invite_ticket,
+                last_used_at: unix_now(),
+            },
+        );
+        self.recent_rooms.truncate(12);
+        self.save_config();
+    }
+
+    pub async fn stop_active(&mut self) {
+        let prev = std::mem::replace(&mut self.session, ActiveSession::None);
+        match prev {
+            ActiveSession::None => {}
+            ActiveSession::Host(rt) => {
+                rt.handle.shutdown().await;
+                #[cfg(windows)]
+                if let Some(nic) = rt.nic {
+                    nic.shutdown().await;
+                }
+            }
+            ActiveSession::Guest(rt) => {
+                rt.handle.disconnect().await;
+                #[cfg(windows)]
+                if let Some(nic) = rt.nic {
+                    nic.shutdown().await;
+                }
+            }
+        }
+    }
+
+    pub async fn snapshot(&self) -> AppStateSnapshot {
+        let custom_dll = self
+            .settings
+            .wintun_dll_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(Path::new);
+        let located_dll = locate_wintun(custom_dll);
+        let is_admin = is_elevated();
+
+        let (nic_mode, nic_note, network) = match &self.session {
+            ActiveSession::None => (NicMode::None, None, None),
+            ActiveSession::Host(rt) => {
+                let lobby_info = rt.handle.lobby_info().await.ok();
+                let peers = rt.handle.connected_peers().await.unwrap_or_default();
+                let whitelist = rt
+                    .handle
+                    .whitelist()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.0)
+                    .collect();
+                let blocklist = rt.handle.blocklist().await.unwrap_or_default();
+                let invite_ticket = rt.handle.invite_ticket().await.ok();
+                let endpoints = rt
+                    .handle
+                    .endpoints()
+                    .into_iter()
+                    .map(|a| a.to_string())
+                    .collect();
+                let network = lobby_info.map(|info| ActiveNetworkView {
+                    mode: "host".into(),
+                    is_connected: true,
+                    room_name: if info.name.is_empty() {
+                        info.lobby_id.clone()
+                    } else {
+                        info.name.clone()
+                    },
+                    virtual_ip: rt.handle.virtual_ip(),
+                    host_ip: rt.handle.virtual_ip(),
+                    invite_ticket,
+                    endpoints,
+                    lobby_info: info,
+                    peers,
+                    whitelist,
+                    blocklist,
+                    ping_ms: Some(0),
+                    disconnect_reason: None,
+                });
+                (rt.nic_mode, rt.nic_note.clone(), network)
+            }
+            ActiveSession::Guest(rt) => {
+                let info = rt.handle.lobby_info();
+                let room_name = if !info.name.is_empty() {
+                    info.name.clone()
+                } else if !rt.room_name.is_empty() {
+                    rt.room_name.clone()
+                } else {
+                    info.lobby_id.clone()
+                };
+                let network = ActiveNetworkView {
+                    mode: "guest".into(),
+                    is_connected: rt.handle.is_connected(),
+                    room_name,
+                    virtual_ip: rt.handle.assigned_ip(),
+                    host_ip: rt.handle.host_ip(),
+                    invite_ticket: None,
+                    endpoints: Vec::new(),
+                    lobby_info: info,
+                    peers: rt.handle.peers(),
+                    whitelist: Vec::new(),
+                    blocklist: Vec::new(),
+                    ping_ms: rt.handle.ping_ms(),
+                    disconnect_reason: rt.handle.disconnect_reason(),
+                };
+                (rt.nic_mode, rt.nic_note.clone(), Some(network))
+            }
+        };
+
+        AppStateSnapshot {
+            identity: IdentityView {
+                peer_id: self.identity.peer_id.0.clone(),
+                display_name: self.identity.display_name.clone(),
+            },
+            settings: self.settings.clone(),
+            driver: DriverStatus {
+                wintun_found: located_dll.is_some(),
+                wintun_path: located_dll.map(|p| p.to_string_lossy().to_string()),
+                is_admin,
+                nic_mode,
+                nic_note,
+            },
+            network,
+            recent_rooms: self.recent_rooms.clone(),
+        }
+    }
+}
+
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local).join("PeerBus");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".config").join("PeerBus");
+    }
+    PathBuf::from("PeerBusData")
+}
+
+fn locate_wintun(explicit: Option<&Path>) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        peerbus_node::locate_wintun_dll(explicit).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = explicit;
+        None
+    }
+}
+
+#[cfg(windows)]
+pub fn is_elevated() -> bool {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut returned = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut _,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        );
+        CloseHandle(token);
+        ok != 0 && elevation.TokenIsElevated != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_elevated() -> bool {
+    true
+}
+
+fn default_username() -> String {
+    std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_else(|_| "Player".into())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
