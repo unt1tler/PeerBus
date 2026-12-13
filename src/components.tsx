@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { RiArrowDownSLine, RiCheckLine } from "@remixicon/react";
+import { IconArrowDown, IconCheck } from "./icons";
 
 interface CustomCheckboxProps {
   checked: boolean;
@@ -12,14 +12,17 @@ export function CustomCheckbox({ checked, onChange }: CustomCheckboxProps) {
       type="button"
       role="checkbox"
       aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`w-4 h-4 rounded-[5px] border flex items-center justify-center transition-colors shrink-0 ${
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange(!checked);
+      }}
+      className={`w-[15px] h-[15px] rounded-[4px] border flex items-center justify-center transition-all duration-150 shrink-0 ${
         checked
           ? "bg-zinc-100 border-zinc-100 text-[#1d1c21]"
           : "bg-[#1e1d22] border-white/[0.18] hover:border-white/[0.34] text-transparent"
       }`}
     >
-      <RiCheckLine className="w-3 h-3" />
+      <IconCheck className="w-2.5 h-2.5" />
     </button>
   );
 }
@@ -68,16 +71,18 @@ export function CustomSelect<T extends string | number>({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] hover:border-white/[0.16] text-[13px] font-normal text-zinc-100 flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-white/25"
+        className="w-full h-[30px] px-2.5 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] hover:border-white/[0.16] text-[12.5px] font-normal text-zinc-100 flex items-center justify-between gap-2 transition-colors focus:outline-none focus:border-white/25"
       >
         <span>{active?.label ?? String(value)}</span>
-        <RiArrowDownSLine
-          className={`w-4 h-4 text-zinc-400 transition-transform ${open ? "rotate-180" : ""}`}
+        <IconArrowDown
+          className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 ${
+            open ? "rotate-180" : ""
+          }`}
         />
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-[8px] bg-[#2f2e34] border border-white/[0.1] shadow-xl py-1">
+        <div className="panel-enter absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-[8px] bg-[#2f2e34] border border-white/[0.1] shadow-xl py-1">
           {options.map((opt) => {
             const isSelected = opt.value === value;
             return (
@@ -88,14 +93,14 @@ export function CustomSelect<T extends string | number>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`w-full px-3 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
+                className={`w-full px-2.5 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
                   isSelected
                     ? "bg-white/[0.1] text-white"
                     : "text-zinc-300 hover:bg-white/[0.06]"
                 }`}
               >
                 <span>{opt.label}</span>
-                {isSelected && <RiCheckLine className="w-3.5 h-3.5 text-zinc-100" />}
+                {isSelected && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
               </button>
             );
           })}

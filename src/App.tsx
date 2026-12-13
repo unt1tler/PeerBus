@@ -1,32 +1,32 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  RiAddLine,
-  RiCheckLine,
-  RiCheckboxBlankLine,
-  RiCloseLine,
-  RiComputerLine,
-  RiDeleteBinLine,
-  RiDownloadLine,
-  RiEqualizerLine,
-  RiFileCopyLine,
-  RiFolderOpenLine,
-  RiForbidLine,
-  RiLayoutColumnLine,
-  RiLink,
-  RiLockLine,
-  RiLockUnlockLine,
-  RiMapPinLine,
-  RiSearchLine,
-  RiShieldLine,
-  RiShutDownLine,
-  RiSideBarLine,
-  RiSubtractLine,
-  RiTimeLine,
-  RiUserUnfollowLine,
-} from "@remixicon/react";
 import { api } from "./api";
 import { CustomCheckbox, CustomSelect } from "./components";
+import {
+  IconAdd,
+  IconBlock,
+  IconCheck,
+  IconClose,
+  IconColumns,
+  IconCopy,
+  IconDownload,
+  IconFolder,
+  IconHistory,
+  IconKick,
+  IconLaptop,
+  IconLink,
+  IconLock,
+  IconMinus,
+  IconPin,
+  IconPlus,
+  IconPower,
+  IconSearch,
+  IconShield,
+  IconSidebar,
+  IconTrash,
+  IconTuning,
+  IconUnlock,
+} from "./icons";
 import type { AppStateSnapshot, ConnectedPeerInfo, RecentRoom } from "./types";
 
 type NavSection = "active" | "host" | "join" | "recent" | "settings";
@@ -75,8 +75,9 @@ export default function App() {
 
   const [showNavPane, setShowNavPane] = useState(true);
   const [showListPane, setShowListPane] = useState(true);
-  const [navWidth, setNavWidth] = useState(206);
-  const [listWidth, setListWidth] = useState(232);
+  const [navWidth, setNavWidth] = useState(200);
+  const [listWidth, setListWidth] = useState(224);
+  const [resizingPane, setResizingPane] = useState<"nav" | "list" | null>(null);
 
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
@@ -155,15 +156,17 @@ export default function App() {
 
   const startResize = (target: "nav" | "list", startX: number) => {
     const initial = target === "nav" ? navWidth : listWidth;
+    setResizingPane(target);
     const onMove = (e: MouseEvent) => {
       const delta = e.clientX - startX;
       if (target === "nav") {
         setNavWidth(Math.max(168, Math.min(280, initial + delta)));
       } else {
-        setListWidth(Math.max(184, Math.min(320, initial + delta)));
+        setListWidth(Math.max(180, Math.min(320, initial + delta)));
       }
     };
     const onUp = () => {
+      setResizingPane(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
@@ -325,169 +328,174 @@ export default function App() {
         className="fixed right-0 bottom-0 w-2 h-2 z-50 cursor-nwse-resize"
       />
 
-      {showNavPane && (
-        <aside
-          style={{ width: navWidth }}
-          className="relative shrink-0 flex flex-col justify-between"
-        >
-          <div className="flex flex-col min-h-0 flex-1">
-            <div
-              data-tauri-drag-region
-              className="h-10 px-3 flex items-center justify-between"
+      <aside
+        style={{
+          width: showNavPane ? navWidth : 0,
+          opacity: showNavPane ? 1 : 0,
+          transition:
+            resizingPane === "nav"
+              ? "none"
+              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease",
+        }}
+        className="relative shrink-0 flex flex-col justify-between overflow-hidden"
+      >
+        <div style={{ width: navWidth }} className="flex flex-col min-h-0 flex-1">
+          <div
+            data-tauri-drag-region
+            className="h-9 px-3 flex items-center justify-between"
+          >
+            <span className="px-2 text-[12.5px] text-zinc-100 pointer-events-none">
+              PeerBus
+            </span>
+            <button
+              onClick={() => setShowNavPane(false)}
+              className="p-1 rounded-[5px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+              title="Hide sidebar"
             >
-              <span className="px-2.5 text-[13px] text-zinc-100 pointer-events-none">
-                PeerBus
-              </span>
-              <button
-                onClick={() => setShowNavPane(false)}
-                className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-                title="Hide sidebar"
-              >
-                <RiSideBarLine className="w-[15px] h-[15px]" />
-              </button>
-            </div>
+              <IconSidebar className="w-[14px] h-[14px]" />
+            </button>
+          </div>
 
-            <div className="px-3 pb-2">
-              <div className="h-[28px] px-2.5 flex items-center gap-2 rounded-[7px] bg-white/[0.07] border border-white/[0.08]">
-                <RiSearchLine className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search..."
-                  className="w-full bg-transparent text-[12px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <nav className="px-3 space-y-0.5">
-              {network && (
-                <button
-                  onClick={() => {
-                    setNav("active");
-                    setFocus({ kind: "room" });
-                  }}
-                  className={`w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] border transition-colors ${
-                    nav === "active"
-                      ? "bg-white/[0.09] border-white/[0.14] text-white"
-                      : "border-transparent text-zinc-300/90 hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <RiMapPinLine className="w-[15px] h-[15px] shrink-0" />
-                    <span className="truncate">{network.roomName}</span>
-                  </span>
-                  <span className="text-[11px] text-zinc-400 font-mono">
-                    {network.peers.length}
-                  </span>
-                </button>
-              )}
-
-              <button
-                onClick={() => {
-                  setNav("host");
-                  setFocus({ kind: "host" });
-                }}
-                className={`w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] border transition-colors ${
-                  nav === "host"
-                    ? "bg-white/[0.09] border-white/[0.14] text-white"
-                    : "border-transparent text-zinc-300/90 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <RiAddLine className="w-[15px] h-[15px] shrink-0" />
-                  <span>Host Room</span>
-                </span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setNav("join");
-                  setFocus({ kind: "join" });
-                }}
-                className={`w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] border transition-colors ${
-                  nav === "join"
-                    ? "bg-white/[0.09] border-white/[0.14] text-white"
-                    : "border-transparent text-zinc-300/90 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <RiLink className="w-[15px] h-[15px] shrink-0" />
-                  <span>Join Room</span>
-                </span>
-              </button>
-
-              <button
-                onClick={() => setNav("recent")}
-                className={`w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] border transition-colors ${
-                  nav === "recent"
-                    ? "bg-white/[0.09] border-white/[0.14] text-white"
-                    : "border-transparent text-zinc-300/90 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <RiTimeLine className="w-[15px] h-[15px] shrink-0" />
-                  <span>Recent</span>
-                </span>
-                {state && state.recentRooms.length > 0 && (
-                  <span className="text-[11px] text-zinc-400">
-                    {state.recentRooms.length}
-                  </span>
-                )}
-              </button>
-            </nav>
-
-            <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
-              <span>Network</span>
-              <button
-                onClick={() => {
-                  setNav("host");
-                  setFocus({ kind: "host" });
-                }}
-                className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08]"
-                title="New Room"
-              >
-                <RiAddLine className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="mt-1 px-3 space-y-0.5 overflow-y-auto flex-1">
-              <button
-                onClick={() => {
-                  setNav("settings");
-                  setFocus({ kind: "settings" });
-                }}
-                className={`w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] border transition-colors ${
-                  nav === "settings"
-                    ? "bg-white/[0.09] border-white/[0.14] text-white"
-                    : "border-transparent text-zinc-300/90 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <RiEqualizerLine className="w-[15px] h-[15px] shrink-0" />
-                  <span>Settings</span>
-                </span>
-              </button>
-
-              {filteredRecent.slice(0, 7).map((room) => (
-                <button
-                  key={room.lobbyId}
-                  onClick={() => loadRecentRoom(room)}
-                  className="w-full h-[30px] px-2.5 flex items-center justify-between rounded-[7px] border border-transparent text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <RiComputerLine className="w-[15px] h-[15px] text-zinc-400 shrink-0" />
-                    <span className="truncate">{room.name}</span>
-                  </span>
-                  <span className="text-[11px] text-zinc-400/80 capitalize">
-                    {room.role}
-                  </span>
-                </button>
-              ))}
+          <div className="px-3 pb-2">
+            <div className="h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] bg-white/[0.07]">
+              <IconSearch className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search..."
+                className="w-full bg-transparent text-[11.5px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
+              />
             </div>
           </div>
 
-          <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+          <nav className="px-3 space-y-0.5">
+            {network && (
+              <button
+                onClick={() => {
+                  setNav("active");
+                  setFocus({ kind: "room" });
+                }}
+                className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                  nav === "active"
+                    ? "bg-white/[0.12] text-white"
+                    : "text-zinc-300/90 hover:bg-white/[0.06]"
+                }`}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <IconPin className="w-[14px] h-[14px] shrink-0" />
+                  <span className="truncate">{network.roomName}</span>
+                </span>
+                <span className="text-[11px] text-zinc-400 font-mono">
+                  {network.peers.length}
+                </span>
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                setNav("host");
+                setFocus({ kind: "host" });
+              }}
+              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                nav === "host"
+                  ? "bg-white/[0.12] text-white"
+                  : "text-zinc-300/90 hover:bg-white/[0.06]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconAdd className="w-[14px] h-[14px] shrink-0" />
+                <span>Host Room</span>
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                setNav("join");
+                setFocus({ kind: "join" });
+              }}
+              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                nav === "join"
+                  ? "bg-white/[0.12] text-white"
+                  : "text-zinc-300/90 hover:bg-white/[0.06]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconLink className="w-[14px] h-[14px] shrink-0" />
+                <span>Join Room</span>
+              </span>
+            </button>
+
+            <button
+              onClick={() => setNav("recent")}
+              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                nav === "recent"
+                  ? "bg-white/[0.12] text-white"
+                  : "text-zinc-300/90 hover:bg-white/[0.06]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconHistory className="w-[14px] h-[14px] shrink-0" />
+                <span>Recent</span>
+              </span>
+              {state && state.recentRooms.length > 0 && (
+                <span className="text-[11px] text-zinc-400">
+                  {state.recentRooms.length}
+                </span>
+              )}
+            </button>
+          </nav>
+
+          <div className="mt-3.5 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
+            <span>Network</span>
+            <button
+              onClick={() => {
+                setNav("host");
+                setFocus({ kind: "host" });
+              }}
+              className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
+              title="New Room"
+            >
+              <IconPlus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="mt-1 px-3 space-y-0.5 overflow-y-auto flex-1">
+            <button
+              onClick={() => {
+                setNav("settings");
+                setFocus({ kind: "settings" });
+              }}
+              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                nav === "settings"
+                  ? "bg-white/[0.12] text-white"
+                  : "text-zinc-300/90 hover:bg-white/[0.06]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <IconTuning className="w-[14px] h-[14px] shrink-0" />
+                <span>Settings</span>
+              </span>
+            </button>
+
+            {filteredRecent.slice(0, 7).map((room) => (
+              <button
+                key={room.lobbyId}
+                onClick={() => loadRecentRoom(room)}
+                className="w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <IconLaptop className="w-[14px] h-[14px] text-zinc-400 shrink-0" />
+                  <span className="truncate">{room.name}</span>
+                </span>
+                <span className="text-[10.5px] text-zinc-400/80 capitalize">
+                  {room.role}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="h-8 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
             <button
               onClick={() =>
                 state?.identity.peerId && copyText("self-id", state.identity.peerId)
@@ -501,7 +509,7 @@ export default function App() {
             >
               {copiedKey === "self-id" ? (
                 <>
-                  <RiCheckLine className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <IconCheck className="w-3 h-3 text-emerald-400 shrink-0" />
                   <span>Copied ID</span>
                 </>
               ) : (
@@ -517,34 +525,43 @@ export default function App() {
               <span>{online ? network?.virtualIp : "Offline"}</span>
             </span>
           </div>
+        </div>
 
+        {showNavPane && (
           <div
             onMouseDown={(e) => startResize("nav", e.clientX)}
             className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize border-r border-white/[0.07] hover:border-white/25 transition-colors z-20"
           />
-        </aside>
-      )}
+        )}
+      </aside>
 
-      {showListPane && (
-        <section
-          style={{ width: listWidth }}
-          className="relative shrink-0 flex flex-col bg-transparent"
-        >
+      <section
+        style={{
+          width: showListPane ? listWidth : 0,
+          opacity: showListPane ? 1 : 0,
+          transition:
+            resizingPane === "list"
+              ? "none"
+              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease",
+        }}
+        className="relative shrink-0 flex flex-col bg-transparent overflow-hidden"
+      >
+        <div style={{ width: listWidth }} className="flex flex-col flex-1 min-h-0">
           <div
             data-tauri-drag-region
-            className="h-10 px-3.5 flex items-center justify-between gap-2"
+            className="h-9 px-3.5 flex items-center justify-between gap-2"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               {!showNavPane && (
                 <button
                   onClick={() => setShowNavPane(true)}
-                  className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                  className="p-1 rounded-[5px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                   title="Show sidebar"
                 >
-                  <RiSideBarLine className="w-3.5 h-3.5" />
+                  <IconSidebar className="w-3.5 h-3.5" />
                 </button>
               )}
-              <span className="text-[13px] text-zinc-100 truncate pointer-events-none">
+              <span className="text-[12.5px] text-zinc-100 truncate pointer-events-none">
                 {listPaneTitle}
               </span>
             </div>
@@ -559,21 +576,21 @@ export default function App() {
                     setFocus({ kind: "host" });
                   }
                 }}
-                className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 transition-colors"
+                className="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
                 title={network && isHost ? "Copy Invite" : "New Room"}
               >
                 {copiedKey === "invite-plus" ? (
-                  <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
+                  <IconCheck className="w-3 h-3 text-emerald-400" />
                 ) : (
-                  <RiAddLine className="w-3.5 h-3.5" />
+                  <IconPlus className="w-3 h-3" />
                 )}
               </button>
               <button
                 onClick={() => setShowListPane(false)}
-                className="w-6 h-6 rounded-md hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
+                className="w-5 h-5 rounded-[5px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
                 title="Hide list panel"
               >
-                <RiCloseLine className="w-3.5 h-3.5" />
+                <IconClose className="w-3 h-3" />
               </button>
             </div>
           </div>
@@ -583,15 +600,15 @@ export default function App() {
               <>
                 <button
                   onClick={() => setFocus({ kind: "room" })}
-                  className={`w-full text-left px-3 py-2 rounded-[8px] border transition-colors ${
+                  className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
                     focus.kind === "room"
-                      ? "bg-white/[0.11] border-white/[0.14] text-white"
-                      : "border-transparent hover:bg-white/[0.06] text-zinc-200"
+                      ? "bg-white/[0.12] text-white"
+                      : "hover:bg-white/[0.06] text-zinc-200"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] truncate">{network.roomName}</span>
-                    <RiMapPinLine className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span className="text-[12.5px] truncate">{network.roomName}</span>
+                    <IconPin className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                   </div>
                   <div className="text-[11px] text-zinc-300/80 mt-0.5 font-mono">
                     {network.virtualIp} • {network.peers.length} online
@@ -601,15 +618,15 @@ export default function App() {
                 {isHost && (
                   <button
                     onClick={() => setFocus({ kind: "controls" })}
-                    className={`w-full text-left px-3 py-2 rounded-[8px] border transition-colors ${
+                    className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
                       focus.kind === "controls"
-                        ? "bg-white/[0.11] border-white/[0.14] text-white"
-                        : "border-transparent hover:bg-white/[0.06] text-zinc-200"
+                        ? "bg-white/[0.12] text-white"
+                        : "hover:bg-white/[0.06] text-zinc-200"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px]">Room Controls</span>
-                      <RiEqualizerLine className="w-3.5 h-3.5 text-zinc-400" />
+                      <span className="text-[12.5px]">Room Controls</span>
+                      <IconTuning className="w-3.5 h-3.5 text-zinc-400" />
                     </div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">
                       {network.lobbyInfo.locked ? "Locked" : "Open"} •{" "}
@@ -626,14 +643,14 @@ export default function App() {
                     <button
                       key={peer.peerId}
                       onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
-                      className={`w-full text-left px-3 py-2 rounded-[8px] border transition-colors ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
                         active
-                          ? "bg-white/[0.11] border-white/[0.14] text-white"
-                          : "border-transparent hover:bg-white/[0.06] text-zinc-200"
+                          ? "bg-white/[0.12] text-white"
+                          : "hover:bg-white/[0.06] text-zinc-200"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13px] truncate">{peer.displayName}</span>
+                        <span className="text-[12.5px] truncate">{peer.displayName}</span>
                         <span className="text-[11px] font-mono text-zinc-400">
                           {peer.pingMs != null ? `${peer.pingMs}ms` : ""}
                         </span>
@@ -651,7 +668,7 @@ export default function App() {
             {(nav === "host" || nav === "join") && (
               <>
                 {filteredRecent.length === 0 ? (
-                  <div className="flex-1 flex items-center justify-center px-4 text-center text-[12px] leading-relaxed text-zinc-400/75">
+                  <div className="flex-1 flex items-center justify-center px-4 text-center text-[11.5px] leading-relaxed text-zinc-400/75">
                     No active or saved rooms. Use the sidebar to host or join.
                   </div>
                 ) : (
@@ -659,10 +676,10 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
-                      className="group cursor-pointer px-3 py-2 rounded-[8px] border border-transparent hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
+                      className="group cursor-pointer px-2.5 py-1.5 rounded-[7px] hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="text-[13px] text-zinc-100 truncate">
+                        <div className="text-[12.5px] text-zinc-100 truncate">
                           {room.name}
                         </div>
                         <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
@@ -677,7 +694,7 @@ export default function App() {
                         className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity"
                         title="Remove"
                       >
-                        <RiDeleteBinLine className="w-3.5 h-3.5" />
+                        <IconTrash className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ))
@@ -688,7 +705,7 @@ export default function App() {
             {nav === "recent" && (
               <>
                 {filteredRecent.length === 0 ? (
-                  <div className="px-2 py-6 text-xs text-zinc-400/80">
+                  <div className="flex-1 flex items-center justify-center px-4 text-center text-[11.5px] text-zinc-400/75">
                     No recent rooms yet.
                   </div>
                 ) : (
@@ -696,10 +713,10 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
-                      className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
+                      className="group cursor-pointer px-2.5 py-1.5 rounded-[7px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="text-[13px] text-zinc-100 truncate">
+                        <div className="text-[12.5px] text-zinc-100 truncate">
                           {room.name}
                         </div>
                         <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
@@ -714,7 +731,7 @@ export default function App() {
                         className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity"
                         title="Remove"
                       >
-                        <RiDeleteBinLine className="w-3.5 h-3.5" />
+                        <IconTrash className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ))
@@ -725,25 +742,27 @@ export default function App() {
             {nav === "settings" && (
               <button
                 onClick={() => setFocus({ kind: "settings" })}
-                className="w-full text-left px-3 py-2 rounded-[8px] bg-white/[0.11] border border-white/[0.14] text-white"
+                className="w-full text-left px-2.5 py-1.5 rounded-[7px] bg-white/[0.12] text-white"
               >
-                <div className="text-[13px]">Identity & Network</div>
+                <div className="text-[12.5px]">Identity & Network</div>
                 <div className="text-[11px] text-zinc-300/80 mt-0.5">
                   Driver, UPnP, STUN, ports
                 </div>
               </button>
             )}
           </div>
+        </div>
 
+        {showListPane && (
           <div
             onMouseDown={(e) => startResize("list", e.clientX)}
             className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-white/[0.12] transition-colors z-20"
           />
-        </section>
-      )}
+        )}
+      </section>
 
       <main
-        className={`flex-1 min-w-0 bg-[#26252A] flex flex-col overflow-hidden ${
+        className={`flex-1 min-w-0 bg-[#26252A] flex flex-col overflow-hidden transition-[border-radius] duration-200 ${
           showNavPane || showListPane ? "rounded-l-[12px] border-l border-white/[0.06]" : ""
         }`}
       >
@@ -758,7 +777,7 @@ export default function App() {
                 className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                 title="Show sidebar"
               >
-                <RiSideBarLine className="w-3.5 h-3.5" />
+                <IconSidebar className="w-3.5 h-3.5" />
               </button>
             )}
             {!showListPane && (
@@ -767,7 +786,7 @@ export default function App() {
                 className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                 title="Show list panel"
               >
-                <RiLayoutColumnLine className="w-3.5 h-3.5" />
+                <IconColumns className="w-3.5 h-3.5" />
               </button>
             )}
             {network && (
@@ -779,7 +798,7 @@ export default function App() {
                 >
                   <span>{network.virtualIp}</span>
                   {copiedKey === "pill-ip" && (
-                    <RiCheckLine className="w-3 h-3 text-emerald-400" />
+                    <IconCheck className="w-3 h-3 text-emerald-400" />
                   )}
                 </button>
                 {isHost && network.inviteTicket && (
@@ -788,9 +807,9 @@ export default function App() {
                     className="px-2 py-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
                   >
                     {copiedKey === "pill-invite" ? (
-                      <RiCheckLine className="w-3 h-3 text-emerald-400" />
+                      <IconCheck className="w-3 h-3 text-emerald-400" />
                     ) : (
-                      <RiFileCopyLine className="w-3 h-3 text-zinc-400" />
+                      <IconCopy className="w-3 h-3 text-zinc-400" />
                     )}
                     <span>{copiedKey === "pill-invite" ? "Copied" : "Invite"}</span>
                   </button>
@@ -800,7 +819,7 @@ export default function App() {
                   onClick={() => void runAction(api.leaveNetwork)}
                   className="px-2 py-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
                 >
-                  <RiShutDownLine className="w-3 h-3" />
+                  <IconPower className="w-3 h-3" />
                   <span>{isHost ? "Stop" : "Leave"}</span>
                 </button>
               </div>
@@ -813,27 +832,27 @@ export default function App() {
               className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
               title="Minimize"
             >
-              <RiSubtractLine className="w-4 h-4" />
+              <IconMinus className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => void appWindow.toggleMaximize()}
               className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
               title="Maximize"
             >
-              <RiCheckboxBlankLine className="w-3 h-3" />
+              <span className="w-[9px] h-[9px] border border-current rounded-[1.5px]" />
             </button>
             <button
               onClick={() => void appWindow.close()}
               className="w-[46px] flex items-center justify-center text-zinc-300 hover:text-white hover:bg-[#c42b1c] transition-colors"
               title="Close"
             >
-              <RiCloseLine className="w-4 h-4" />
+              <IconClose className="w-3.5 h-3.5" />
             </button>
           </div>
         </header>
 
         <div className="flex-1 overflow-y-auto px-6 sm:px-9 pt-4 pb-10">
-          <div className="w-full max-w-[520px] space-y-5">
+          <div key={focus.kind} className="panel-enter w-full max-w-[520px] space-y-5">
             {error && (
               <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
                 <span className="min-w-0 break-words">{error}</span>
@@ -841,24 +860,24 @@ export default function App() {
                   onClick={() => setError(null)}
                   className="text-[#f8d7da]/80 hover:text-white shrink-0"
                 >
-                  <RiCloseLine className="w-3.5 h-3.5" />
+                  <IconClose className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
             {focus.kind === "host" && (
-              <form onSubmit={handleHost} className="space-y-5">
+              <form onSubmit={handleHost} className="space-y-4">
                 <div>
-                  <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                     Host a Room
                   </h1>
-                  <p className="text-[12.5px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-1">
                     Start a private peer-to-peer virtual LAN and share the invite.
                   </p>
                 </div>
 
                 {state && (!state.driver.wintunFound || !state.driver.isAdmin) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 py-2 px-3 rounded-[7px] bg-[#1f1e23] border border-white/[0.08] text-xs text-zinc-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 py-2 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
                     <span className="min-w-0">
                       {!state.driver.wintunFound
                         ? "Wintun driver required for game LAN routing."
@@ -893,7 +912,7 @@ export default function App() {
                       value={hostName}
                       onChange={(e) => setHostName(e.target.value)}
                       placeholder={`${state?.identity.displayName ?? "My"}'s Room`}
-                      className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                   </div>
 
@@ -907,7 +926,7 @@ export default function App() {
                         value={hostPassword}
                         onChange={(e) => setHostPassword(e.target.value)}
                         placeholder="Open"
-                        className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                     </div>
                     <div className="flex-1 min-w-[130px]">
@@ -922,9 +941,9 @@ export default function App() {
 
                   <div
                     onClick={() => setHostWhitelistOnly((v) => !v)}
-                    className="flex items-center justify-between pt-1 cursor-pointer"
+                    className="flex items-center justify-between pt-0.5 cursor-pointer"
                   >
-                    <span className="text-[13px] text-zinc-300">Whitelist only</span>
+                    <span className="text-[12.5px] text-zinc-300">Whitelist only</span>
                     <CustomCheckbox
                       checked={hostWhitelistOnly}
                       onChange={setHostWhitelistOnly}
@@ -935,7 +954,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="h-8 px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12.5px] disabled:opacity-50 transition-colors"
+                  className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
                 >
                   {busy ? "Starting..." : "Create Room"}
                 </button>
@@ -943,12 +962,12 @@ export default function App() {
             )}
 
             {focus.kind === "join" && (
-              <form onSubmit={handleJoin} className="space-y-5">
+              <form onSubmit={handleJoin} className="space-y-4">
                 <div>
-                  <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                     Join a Room
                   </h1>
-                  <p className="text-[12.5px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-1">
                     Paste a <span className="font-mono text-zinc-300">pb1:</span> invite code from the host.
                   </p>
                 </div>
@@ -960,7 +979,7 @@ export default function App() {
                       value={joinInvite}
                       onChange={(e) => setJoinInvite(e.target.value)}
                       placeholder="pb1:eyJ..."
-                      className="w-full h-[64px] px-3 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
+                      className="w-full h-[60px] px-3 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
                     />
                   </div>
 
@@ -973,7 +992,7 @@ export default function App() {
                       value={joinPassword}
                       onChange={(e) => setJoinPassword(e.target.value)}
                       placeholder="Room password"
-                      className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="w-full h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                   </div>
                 </div>
@@ -981,7 +1000,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="h-8 px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12.5px] disabled:opacity-50 transition-colors"
+                  className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
                 >
                   {busy ? "Connecting..." : "Join Room"}
                 </button>
@@ -989,17 +1008,17 @@ export default function App() {
             )}
 
             {focus.kind === "room" && network && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div>
-                  <div className="flex items-center gap-2.5">
-                    <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       {network.roomName}
                     </h1>
                     {network.lobbyInfo.locked && (
-                      <RiLockLine className="w-4 h-4 text-zinc-400" />
+                      <IconLock className="w-4 h-4 text-zinc-400" />
                     )}
                   </div>
-                  <p className="text-[12.5px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
+                  <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
                     <span>{isHost ? "Hosting" : "Connected"}</span>
                     <span>•</span>
                     <span className="font-mono text-zinc-300">{network.virtualIp}</span>
@@ -1029,7 +1048,7 @@ export default function App() {
                 )}
 
                 {state?.driver.nicMode === "userspace" && state.driver.nicNote && (
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1f1e23] border border-white/[0.08] text-xs text-zinc-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
                     <span>{state.driver.nicNote}</span>
                     {!state.driver.wintunFound ? (
                       <button
@@ -1056,16 +1075,16 @@ export default function App() {
                   <div className="space-y-1.5">
                     <div className="text-[11px] text-zinc-400">Invite Code</div>
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 h-8 px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
+                      <code className="flex-1 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
                         {network.inviteTicket}
                       </code>
                       <button
                         onClick={() => copyText("room-invite", network.inviteTicket!)}
-                        className="h-8 px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
+                        className="h-[30px] px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
                       >
                         {copiedKey === "room-invite" ? (
                           <>
-                            <RiCheckLine className="w-3.5 h-3.5" />
+                            <IconCheck className="w-3.5 h-3.5" />
                             <span>Copied</span>
                           </>
                         ) : (
@@ -1087,7 +1106,7 @@ export default function App() {
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                          <span className="text-[13px] text-zinc-100 truncate">
+                          <span className="text-[12.5px] text-zinc-100 truncate">
                             {peer.displayName}
                           </span>
                           {peer.isHost && (
@@ -1110,16 +1129,16 @@ export default function App() {
             {focus.kind === "peer" && selectedPeer && network && (
               <div className="space-y-5">
                 <div>
-                  <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                     {selectedPeer.displayName}
                   </h1>
-                  <p className="text-[12.5px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-1">
                     {selectedPeer.isHost ? "Room Host" : "Connected Peer"} •{" "}
                     {formatNatPath(selectedPeer.natPath)}
                   </p>
                 </div>
 
-                <div className="divide-y divide-white/[0.06] text-[13px]">
+                <div className="divide-y divide-white/[0.06] text-[12.5px]">
                   <div className="py-2.5 flex items-center justify-between gap-2">
                     <span className="text-zinc-400">Virtual IP</span>
                     <button
@@ -1128,9 +1147,9 @@ export default function App() {
                     >
                       <span>{selectedPeer.virtualIp}</span>
                       {copiedKey === "peer-vip" ? (
-                        <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
+                        <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <RiFileCopyLine className="w-3.5 h-3.5 text-zinc-500" />
+                        <IconCopy className="w-3.5 h-3.5 text-zinc-500" />
                       )}
                     </button>
                   </div>
@@ -1143,9 +1162,9 @@ export default function App() {
                     >
                       <span className="truncate">{selectedPeer.peerId}</span>
                       {copiedKey === "peer-pid" ? (
-                        <RiCheckLine className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <IconCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       ) : (
-                        <RiFileCopyLine className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        <IconCopy className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                       )}
                     </button>
                   </div>
@@ -1173,9 +1192,9 @@ export default function App() {
                         void runAction(() => api.hostKickPeer(selectedPeer.peerId));
                         setFocus({ kind: "room" });
                       }}
-                      className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200"
+                      className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs text-zinc-200"
                     >
-                      <RiUserUnfollowLine className="w-3.5 h-3.5" />
+                      <IconKick className="w-3.5 h-3.5" />
                       <span>Kick</span>
                     </button>
                     <button
@@ -1183,9 +1202,9 @@ export default function App() {
                         void runAction(() => api.hostBlockPeer(selectedPeer.peerId));
                         setFocus({ kind: "room" });
                       }}
-                      className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-[#452227] hover:bg-[#572b31] border border-[#6e343c] text-xs text-[#f8d7da]"
+                      className="h-[30px] inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-[#452227] hover:bg-[#572b31] border border-[#6e343c] text-xs text-[#f8d7da]"
                     >
-                      <RiForbidLine className="w-3.5 h-3.5" />
+                      <IconBlock className="w-3.5 h-3.5" />
                       <span>Block</span>
                     </button>
                   </div>
@@ -1194,17 +1213,17 @@ export default function App() {
             )}
 
             {focus.kind === "controls" && isHost && network && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div>
-                  <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                     Room Controls
                   </h1>
-                  <p className="text-[12.5px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-1">
                     Manage access, password, whitelist, and blocked peers live.
                   </p>
                 </div>
 
-                <div className="divide-y divide-white/[0.06] text-[13px]">
+                <div className="divide-y divide-white/[0.06] text-[12.5px]">
                   <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100">Password</div>
@@ -1218,7 +1237,7 @@ export default function App() {
                         value={newRoomPassword}
                         onChange={(e) => setNewRoomPassword(e.target.value)}
                         placeholder="New password"
-                        className="h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() => {
@@ -1230,14 +1249,14 @@ export default function App() {
                             return res;
                           });
                         }}
-                        className="h-8 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                        className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
                       >
                         Update
                       </button>
                       {network.lobbyInfo.hasPassword && (
                         <button
                           onClick={() => void runAction(() => api.hostSetPassword(null))}
-                          className="h-8 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs"
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs"
                         >
                           Clear
                         </button>
@@ -1254,16 +1273,16 @@ export default function App() {
                       onClick={() =>
                         void runAction(() => api.hostSetLocked(!network.lobbyInfo.locked))
                       }
-                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                      className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                     >
                       {network.lobbyInfo.locked ? (
                         <>
-                          <RiLockLine className="w-3.5 h-3.5" />
+                          <IconLock className="w-3.5 h-3.5" />
                           <span>Locked</span>
                         </>
                       ) : (
                         <>
-                          <RiLockUnlockLine className="w-3.5 h-3.5" />
+                          <IconUnlock className="w-3.5 h-3.5" />
                           <span>Unlocked</span>
                         </>
                       )}
@@ -1301,7 +1320,7 @@ export default function App() {
                       value={whitelistInput}
                       onChange={(e) => setWhitelistInput(e.target.value)}
                       placeholder="pb_..."
-                      className="flex-1 h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="flex-1 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                     <button
                       onClick={() => {
@@ -1312,7 +1331,7 @@ export default function App() {
                           return res;
                         });
                       }}
-                      className="h-8 px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
+                      className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
                     >
                       Add
                     </button>
@@ -1363,17 +1382,17 @@ export default function App() {
             )}
 
             {focus.kind === "settings" && state && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div>
-                  <h1 className="text-[24px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                     Settings
                   </h1>
-                  <p className="text-[12.5px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-1">
                     Identity, Wintun virtual adapter driver, and NAT preferences.
                   </p>
                 </div>
 
-                <div className="divide-y divide-white/[0.06] text-[13px]">
+                <div className="divide-y divide-white/[0.06] text-[12.5px]">
                   <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100">Display Name</div>
@@ -1384,13 +1403,13 @@ export default function App() {
                         type="text"
                         value={displayNameDraft}
                         onChange={(e) => setDisplayNameDraft(e.target.value)}
-                        className="h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                        className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() =>
                           void runAction(() => api.updateDisplayName(displayNameDraft))
                         }
-                        className="h-8 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                        className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
                       >
                         Save
                       </button>
@@ -1406,11 +1425,11 @@ export default function App() {
                     </div>
                     <button
                       onClick={() => copyText("settings-pid", state.identity.peerId)}
-                      className="h-8 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
+                      className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
                     >
                       {copiedKey === "settings-pid" ? (
                         <>
-                          <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
+                          <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
                           <span>Copied</span>
                         </>
                       ) : (
@@ -1429,17 +1448,17 @@ export default function App() {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => void runAction(api.pickWintunDll)}
-                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
-                        <RiFolderOpenLine className="w-3.5 h-3.5" />
+                        <IconFolder className="w-3.5 h-3.5" />
                         <span>Browse</span>
                       </button>
                       <button
                         disabled={downloadingWintun}
                         onClick={() => void handleDownloadWintun()}
-                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs disabled:opacity-50"
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs disabled:opacity-50"
                       >
-                        <RiDownloadLine className="w-3.5 h-3.5" />
+                        <IconDownload className="w-3.5 h-3.5" />
                         <span>{downloadingWintun ? "Installing..." : "Install"}</span>
                       </button>
                     </div>
@@ -1455,9 +1474,9 @@ export default function App() {
                     {!state.driver.isAdmin && (
                       <button
                         onClick={() => void handleRelaunchAdmin()}
-                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
-                        <RiShieldLine className="w-3.5 h-3.5" />
+                        <IconShield className="w-3.5 h-3.5" />
                         <span>Restart as Admin</span>
                       </button>
                     )}
@@ -1549,7 +1568,7 @@ export default function App() {
                         max={65535}
                         value={bindPortDraft}
                         onChange={(e) => setBindPortDraft(e.target.value)}
-                        className="w-20 h-8 px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
+                        className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() =>
@@ -1562,7 +1581,7 @@ export default function App() {
                             ),
                           )
                         }
-                        className="h-8 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
                         Apply
                       </button>
