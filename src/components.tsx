@@ -226,6 +226,8 @@ interface TopPillToastProps {
 export function TopPillToast({ toast, durationMs, onDismiss }: TopPillToastProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
 
   useEffect(() => {
     setExpanded(false);
@@ -234,9 +236,9 @@ export function TopPillToast({ toast, durationMs, onDismiss }: TopPillToastProps
 
   useEffect(() => {
     if (!toast || expanded) return;
-    const timer = window.setTimeout(onDismiss, durationMs);
+    const timer = window.setTimeout(() => onDismissRef.current(), durationMs);
     return () => window.clearTimeout(timer);
-  }, [toast, expanded, durationMs, onDismiss]);
+  }, [toast?.id, expanded, durationMs]);
 
   if (!toast) return null;
 
@@ -319,6 +321,100 @@ export function TopPillToast({ toast, durationMs, onDismiss }: TopPillToastProps
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface PaneContextMenuProps {
+  position: { x: number; y: number } | null;
+  showNavPane: boolean;
+  showListPane: boolean;
+  showCanvasPane: boolean;
+  onTogglePane: (pane: "nav" | "list" | "canvas") => void;
+  onResetLayout: () => void;
+  onClose: () => void;
+}
+
+export function PaneContextMenu({
+  position,
+  showNavPane,
+  showListPane,
+  showCanvasPane,
+  onTogglePane,
+  onResetLayout,
+  onClose,
+}: PaneContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!position) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [position, onClose]);
+
+  if (!position) return null;
+
+  const openCount = Number(showNavPane) + Number(showListPane) + Number(showCanvasPane);
+  const items: { key: "nav" | "list" | "canvas"; label: string; visible: boolean }[] = [
+    { key: "nav", label: "Left Sidebar", visible: showNavPane },
+    { key: "list", label: "Centre List", visible: showListPane },
+    { key: "canvas", label: "Right Panel", visible: showCanvasPane },
+  ];
+
+  const left = Math.min(position.x, Math.max(8, window.innerWidth - 188));
+  const top = Math.min(position.y, Math.max(8, window.innerHeight - 170));
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ left, top }}
+      className="panel-enter fixed z-[80] w-[178px] rounded-[8px] bg-[#2b2a30] border border-white/[0.1] shadow-2xl py-1"
+    >
+      {items.map((item) => {
+        const disabled = item.visible && openCount <= 1;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              onTogglePane(item.key);
+              onClose();
+            }}
+            className={`w-full px-2.5 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
+              disabled
+                ? "text-zinc-500 cursor-not-allowed"
+                : "text-zinc-200 hover:bg-white/[0.08]"
+            }`}
+          >
+            <span>{item.visible ? `Hide ${item.label}` : `Show ${item.label}`}</span>
+            {item.visible && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
+          </button>
+        );
+      })}
+      <div className="my-1 border-t border-white/[0.06]" />
+      <button
+        type="button"
+        onClick={() => {
+          onResetLayout();
+          onClose();
+        }}
+        className="w-full px-2.5 py-1.5 text-[12px] font-normal text-left text-zinc-300 hover:bg-white/[0.08] transition-colors"
+      >
+        Reset Layout
+      </button>
     </div>
   );
 }

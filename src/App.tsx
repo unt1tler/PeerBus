@@ -5,6 +5,7 @@ import {
   ConfirmModal,
   CustomCheckbox,
   CustomSelect,
+  PaneContextMenu,
   TopPillToast,
   type ToastNotice,
 } from "./components";
@@ -124,6 +125,7 @@ export default function App() {
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [modalPrompt, setModalPrompt] = useState<ModalPrompt>(null);
+  const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
 
   const [hostName, setHostName] = useState("");
   const [hostPassword, setHostPassword] = useState("");
@@ -143,6 +145,8 @@ export default function App() {
   const [downloadingWintun, setDownloadingWintun] = useState(false);
   const initializedDrafts = useRef(false);
   const toastCounter = useRef(1);
+
+  const dismissToast = useCallback(() => setToast(null), []);
 
   const notify = useCallback(
     (kind: "error" | "info", message: string, force = false) => {
@@ -207,6 +211,12 @@ export default function App() {
 
   const startResize = (target: "nav" | "list", startX: number) => {
     const initial = target === "nav" ? navWidth : listWidth;
+    const minNav = 180;
+    const snapNav = 132;
+    const minList = 205;
+    const snapList = 152;
+    const minCanvas = 300;
+    const snapCanvas = 175;
     setResizingPane(target);
     let stopped = false;
 
@@ -222,36 +232,40 @@ export default function App() {
     const onMove = (e: MouseEvent) => {
       const delta = e.clientX - startX;
       const next = initial + delta;
+      const otherPaneOpen =
+        target === "nav" ? showListPane || showCanvasPane : showNavPane || showCanvasPane;
 
       if (target === "nav") {
-        if (next < 120) {
+        if (next < snapNav && otherPaneOpen) {
+          setNavWidth((prev) => Math.max(minNav, prev));
           setShowNavPane(false);
           cleanup();
           return;
         }
-        if (!showListPane && window.innerWidth - e.clientX < 200) {
+        if (!showListPane && showCanvasPane && window.innerWidth - e.clientX < snapCanvas) {
           setShowCanvasPane(false);
           cleanup();
           return;
         }
-        const maxRight = showListPane
-          ? window.innerWidth - listWidth - 220
-          : window.innerWidth - 220;
-        setNavWidth(Math.max(168, Math.min(Math.max(220, maxRight), next)));
+        const reservedRight = showListPane ? listWidth : showCanvasPane ? minCanvas : 0;
+        const maxRight = Math.max(minNav, window.innerWidth - reservedRight - (showListPane && showCanvasPane ? minCanvas : 0));
+        setNavWidth(Math.max(minNav, Math.min(maxRight, next)));
       } else {
-        if (next < 125) {
+        if (next < snapList && otherPaneOpen) {
+          setListWidth((prev) => Math.max(minList, prev));
           setShowListPane(false);
           cleanup();
           return;
         }
-        if (window.innerWidth - e.clientX < 200) {
+        if (showCanvasPane && window.innerWidth - e.clientX < snapCanvas) {
           setShowCanvasPane(false);
           cleanup();
           return;
         }
         const navOffset = showNavPane ? navWidth : 0;
-        const maxWidth = Math.max(220, window.innerWidth - navOffset - 220);
-        setListWidth(Math.max(180, Math.min(maxWidth, next)));
+        const reservedCanvas = showCanvasPane ? minCanvas : 0;
+        const maxWidth = Math.max(minList, window.innerWidth - navOffset - reservedCanvas);
+        setListWidth(Math.max(minList, Math.min(maxWidth, next)));
       }
     };
 
@@ -266,6 +280,35 @@ export default function App() {
     setNav(nextNav);
     setFocus(nextFocus);
     setShowCanvasPane(true);
+  };
+
+  const togglePane = (pane: "nav" | "list" | "canvas") => {
+    const openCount = Number(showNavPane) + Number(showListPane) + Number(showCanvasPane);
+    if (pane === "nav") {
+      if (showNavPane && openCount <= 1) return;
+      setShowNavPane((v) => !v);
+    } else if (pane === "list") {
+      if (showListPane && openCount <= 1) return;
+      setShowListPane((v) => !v);
+    } else {
+      if (showCanvasPane && openCount <= 1) return;
+      setShowCanvasPane((v) => !v);
+    }
+  };
+
+  const resetLayout = () => {
+    setShowNavPane(true);
+    setShowListPane(true);
+    setShowCanvasPane(true);
+    setNavWidth(200);
+    setListWidth(228);
+  };
+
+  const openPaneMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setPaneMenu({ x: rect.left, y: rect.bottom + 6 });
   };
 
   const copyText = (key: string, value: string) => {
@@ -433,7 +476,17 @@ export default function App() {
       <TopPillToast
         toast={toast}
         durationMs={state?.settings.toastDurationMs ?? 3500}
-        onDismiss={() => setToast(null)}
+        onDismiss={dismissToast}
+      />
+
+      <PaneContextMenu
+        position={paneMenu}
+        showNavPane={showNavPane}
+        showListPane={showListPane}
+        showCanvasPane={showCanvasPane}
+        onTogglePane={togglePane}
+        onResetLayout={resetLayout}
+        onClose={() => setPaneMenu(null)}
       />
 
       <div
@@ -482,25 +535,11 @@ export default function App() {
                 PeerBus
               </span>
               <div className="flex items-center gap-1">
-                {!showListPane && (
-                  <button
-                    onClick={() => setShowListPane(true)}
-                    className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-                    title="Show rooms list"
-                  >
-                    <IconColumnsClosed className="w-[15px] h-[15px]" />
-                  </button>
-                )}
                 <button
-                  onClick={() => {
-                    if (!showListPane && !showCanvasPane) {
-                      setShowCanvasPane(true);
-                    } else {
-                      setShowNavPane(false);
-                    }
-                  }}
+                  onClick={() => togglePane(navIsRightmost ? "canvas" : "nav")}
+                  onContextMenu={openPaneMenu}
                   className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-                  title="Hide sidebar"
+                  title="Hide sidebar (right-click for panes)"
                 >
                   <IconPanelClose className="w-[15px] h-[15px]" />
                 </button>
@@ -701,8 +740,9 @@ export default function App() {
                 {!showNavPane && (
                   <button
                     onClick={() => setShowNavPane(true)}
+                    onContextMenu={openPaneMenu}
                     className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                    title="Show sidebar"
+                    title="Show sidebar (right-click for panes)"
                   >
                     <IconPanelOpen className="w-[15px] h-[15px]" />
                   </button>
@@ -743,17 +783,14 @@ export default function App() {
                     if (!showCanvasPane) {
                       setShowCanvasPane(true);
                     } else {
-                      setShowListPane(false);
+                      togglePane("list");
                     }
                   }}
+                  onContextMenu={openPaneMenu}
                   className="w-6 h-6 rounded-[6px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
-                  title={!showCanvasPane ? "Show main panel" : "Hide list panel"}
+                  title={!showCanvasPane ? "Show right panel (right-click for panes)" : "Hide centre list (right-click for panes)"}
                 >
-                  {!showCanvasPane ? (
-                    <IconPanelOpen className="w-3.5 h-3.5" />
-                  ) : (
-                    <IconColumns className="w-3.5 h-3.5" />
-                  )}
+                  <IconColumns className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -961,8 +998,9 @@ export default function App() {
               {!showNavPane && !showListPane && (
                 <button
                   onClick={() => setShowNavPane(true)}
+                  onContextMenu={openPaneMenu}
                   className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                  title="Show sidebar"
+                  title="Show sidebar (right-click for panes)"
                 >
                   <IconPanelOpen className="w-[15px] h-[15px]" />
                 </button>
@@ -970,8 +1008,9 @@ export default function App() {
               {!showListPane && (
                 <button
                   onClick={() => setShowListPane(true)}
+                  onContextMenu={openPaneMenu}
                   className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
-                  title="Show rooms list"
+                  title="Show centre list (right-click for panes)"
                 >
                   <IconColumnsClosed className="w-[15px] h-[15px]" />
                 </button>
@@ -1107,13 +1146,15 @@ export default function App() {
                     </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
-                  >
-                    {busy ? "Starting..." : "Create Room"}
-                  </button>
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                    >
+                      {busy ? "Starting..." : "Create Room"}
+                    </button>
+                  </div>
                 </form>
               )}
 
