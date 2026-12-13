@@ -6,6 +6,7 @@ import {
   CustomCheckbox,
   CustomSelect,
   PaneContextMenu,
+  PeerContextMenu,
   TopPillToast,
   type ToastNotice,
 } from "./components";
@@ -126,6 +127,11 @@ export default function App() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [modalPrompt, setModalPrompt] = useState<ModalPrompt>(null);
   const [paneMenu, setPaneMenu] = useState<{ x: number; y: number } | null>(null);
+  const [peerMenu, setPeerMenu] = useState<{
+    x: number;
+    y: number;
+    peer: ConnectedPeerInfo;
+  } | null>(null);
 
   const [hostName, setHostName] = useState("");
   const [hostPassword, setHostPassword] = useState("");
@@ -307,8 +313,16 @@ export default function App() {
   const openPaneMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    setPeerMenu(null);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setPaneMenu({ x: rect.left, y: rect.bottom + 6 });
+  };
+
+  const openPeerMenu = (e: React.MouseEvent, peer: ConnectedPeerInfo) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPaneMenu(null);
+    setPeerMenu({ x: e.clientX, y: e.clientY, peer });
   };
 
   const copyText = (key: string, value: string) => {
@@ -487,6 +501,32 @@ export default function App() {
         onTogglePane={togglePane}
         onResetLayout={resetLayout}
         onClose={() => setPaneMenu(null)}
+      />
+
+      <PeerContextMenu
+        menu={peerMenu}
+        isHost={isHost}
+        isSelf={Boolean(peerMenu && state && peerMenu.peer.peerId === state.identity.peerId)}
+        isWhitelisted={Boolean(
+          peerMenu && network && network.whitelist.includes(peerMenu.peer.peerId),
+        )}
+        onOpenDetails={(peer) =>
+          openCanvas("active", { kind: "peer", peerId: peer.peerId })
+        }
+        onCopy={(key, val) => {
+          copyText(key, val);
+          notify("info", "Copied to clipboard");
+        }}
+        onToggleWhitelist={(peerId, whitelisted) =>
+          void runAction(() =>
+            whitelisted
+              ? api.hostRemoveWhitelist(peerId)
+              : api.hostAddWhitelist(peerId),
+          )
+        }
+        onKick={(peer) => setModalPrompt({ kind: "kick", peer })}
+        onBlock={(peer) => setModalPrompt({ kind: "block", peer })}
+        onClose={() => setPeerMenu(null)}
       />
 
       <div
@@ -866,6 +906,7 @@ export default function App() {
                       onClick={() =>
                         openCanvas("active", { kind: "peer", peerId: peer.peerId })
                       }
+                      onContextMenu={(e) => openPeerMenu(e, peer)}
                       className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
                         active
                           ? "bg-white/[0.13] text-white"
@@ -1067,7 +1108,7 @@ export default function App() {
                   <button
                     disabled={busy}
                     onClick={() => void runAction(api.leaveNetwork)}
-                    className="px-2 py-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
+                    className="px-2 py-1 rounded-md text-zinc-400 hover:text-[#fca5a5] hover:bg-[#452227] transition-colors flex items-center gap-1 shrink-0"
                   >
                     <IconPower className="w-3 h-3" />
                     <span>{isHost ? "Stop" : "Leave"}</span>
@@ -1296,12 +1337,22 @@ export default function App() {
                     <div className="space-y-1.5">
                       <div className="text-[11px] text-zinc-400">Invite Code</div>
                       <div className="flex items-center gap-2">
-                        <code className="flex-1 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
-                          {network.inviteTicket}
-                        </code>
+                        <div className="flex-1 min-w-0 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] overflow-hidden">
+                          <code
+                            style={{
+                              maskImage:
+                                "linear-gradient(to right, black calc(100% - 36px), transparent 100%)",
+                              WebkitMaskImage:
+                                "linear-gradient(to right, black calc(100% - 36px), transparent 100%)",
+                            }}
+                            className="block w-full whitespace-nowrap overflow-hidden text-xs font-mono text-zinc-300 select-all"
+                          >
+                            {network.inviteTicket}
+                          </code>
+                        </div>
                         <button
                           onClick={() => copyText("room-invite", network.inviteTicket!)}
-                          className="h-[30px] px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
+                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs shrink-0 inline-flex items-center gap-1.5"
                         >
                           {copiedKey === "room-invite" ? (
                             <>
@@ -1309,7 +1360,10 @@ export default function App() {
                               <span>Copied</span>
                             </>
                           ) : (
-                            <span>Copy</span>
+                            <>
+                              <IconCopy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
                           )}
                         </button>
                       </div>
@@ -1346,6 +1400,7 @@ export default function App() {
                           onClick={() =>
                             openCanvas("active", { kind: "peer", peerId: peer.peerId })
                           }
+                          onContextMenu={(e) => openPeerMenu(e, peer)}
                           className="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] px-1 rounded transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -1675,7 +1730,10 @@ export default function App() {
                             <span>Copied</span>
                           </>
                         ) : (
-                          <span>Copy</span>
+                          <>
+                            <IconCopy className="w-3.5 h-3.5" />
+                            <span>Copy</span>
+                          </>
                         )}
                       </button>
                     </div>

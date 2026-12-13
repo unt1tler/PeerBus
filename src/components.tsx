@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowDown, IconCheck, IconClose, IconCopy } from "./icons";
+import { IconArrowDown, IconBlock, IconCheck, IconClose, IconCopy, IconKick } from "./icons";
+import type { ConnectedPeerInfo } from "./types";
 
 interface CustomCheckboxProps {
   checked: boolean;
@@ -22,7 +23,7 @@ export function CustomCheckbox({ checked, onChange }: CustomCheckboxProps) {
           : "bg-[#1e1d22] border-white/[0.18] hover:border-white/[0.34] text-transparent"
       }`}
     >
-      <IconCheck className="w-2.5 h-2.5" />
+      <IconCheck className="w-3 h-3" />
     </button>
   );
 }
@@ -82,7 +83,7 @@ export function CustomSelect<T extends string | number>({
       </button>
 
       {open && (
-        <div className="panel-enter absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-[8px] bg-[#2f2e34] border border-white/[0.1] shadow-xl py-1">
+        <div className="panel-enter absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-[8px] bg-[#2f2e34] border border-white/[0.1] shadow-xl overflow-hidden">
           {options.map((opt) => {
             const isSelected = opt.value === value;
             return (
@@ -93,7 +94,7 @@ export function CustomSelect<T extends string | number>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`w-full px-2.5 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
+                className={`w-full px-3 py-[7px] text-[12px] font-normal flex items-center justify-between transition-colors ${
                   isSelected
                     ? "bg-white/[0.1] text-white"
                     : "text-zinc-300 hover:bg-white/[0.06]"
@@ -380,7 +381,7 @@ export function PaneContextMenu({
     <div
       ref={menuRef}
       style={{ left, top }}
-      className="panel-enter fixed z-[80] w-[178px] rounded-[8px] bg-[#2b2a30] border border-white/[0.1] shadow-2xl py-1"
+      className="panel-enter fixed z-[80] w-[178px] rounded-[8px] bg-[#2b2a30] border border-white/[0.1] shadow-2xl overflow-hidden"
     >
       {items.map((item) => {
         const disabled = item.visible && openCount <= 1;
@@ -393,7 +394,7 @@ export function PaneContextMenu({
               onTogglePane(item.key);
               onClose();
             }}
-            className={`w-full px-2.5 py-1.5 text-[12px] font-normal flex items-center justify-between transition-colors ${
+            className={`w-full px-3 py-[7px] text-[12px] font-normal flex items-center justify-between transition-colors ${
               disabled
                 ? "text-zinc-500 cursor-not-allowed"
                 : "text-zinc-200 hover:bg-white/[0.08]"
@@ -404,17 +405,163 @@ export function PaneContextMenu({
           </button>
         );
       })}
-      <div className="my-1 border-t border-white/[0.06]" />
+      <div className="border-t border-white/[0.08]" />
       <button
         type="button"
         onClick={() => {
           onResetLayout();
           onClose();
         }}
-        className="w-full px-2.5 py-1.5 text-[12px] font-normal text-left text-zinc-300 hover:bg-white/[0.08] transition-colors"
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-300 hover:bg-white/[0.08] transition-colors"
       >
         Reset Layout
       </button>
+    </div>
+  );
+}
+
+interface PeerContextMenuProps {
+  menu: { x: number; y: number; peer: ConnectedPeerInfo } | null;
+  isHost: boolean;
+  isSelf: boolean;
+  isWhitelisted: boolean;
+  onOpenDetails: (peer: ConnectedPeerInfo) => void;
+  onCopy: (key: string, value: string) => void;
+  onToggleWhitelist: (peerId: string, whitelisted: boolean) => void;
+  onKick: (peer: ConnectedPeerInfo) => void;
+  onBlock: (peer: ConnectedPeerInfo) => void;
+  onClose: () => void;
+}
+
+export function PeerContextMenu({
+  menu,
+  isHost,
+  isSelf,
+  isWhitelisted,
+  onOpenDetails,
+  onCopy,
+  onToggleWhitelist,
+  onKick,
+  onBlock,
+  onClose,
+}: PeerContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu, onClose]);
+
+  if (!menu) return null;
+
+  const { peer } = menu;
+  const canModerate = isHost && !peer.isHost && !isSelf;
+  const estHeight = canModerate ? 250 : 140;
+  const left = Math.min(menu.x, Math.max(8, window.innerWidth - 204));
+  const top = Math.min(menu.y, Math.max(8, window.innerHeight - estHeight));
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ left, top }}
+      className="panel-enter fixed z-[80] w-[196px] rounded-[8px] bg-[#2b2a30] border border-white/[0.1] shadow-2xl overflow-hidden"
+    >
+      <button
+        type="button"
+        onClick={() => {
+          onOpenDetails(peer);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+      >
+        Open Details
+      </button>
+      <div className="border-t border-white/[0.08]" />
+      <button
+        type="button"
+        onClick={() => {
+          onCopy(`ctx-ip-${peer.peerId}`, peer.virtualIp);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+      >
+        <span>Copy Virtual IP</span>
+        <IconCopy className="w-3.5 h-3.5 text-zinc-400" />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onCopy(`ctx-pid-${peer.peerId}`, peer.peerId);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+      >
+        <span>Copy Peer ID</span>
+        <IconCopy className="w-3.5 h-3.5 text-zinc-400" />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onCopy(`ctx-name-${peer.peerId}`, peer.displayName);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+      >
+        <span>Copy Name</span>
+        <IconCopy className="w-3.5 h-3.5 text-zinc-400" />
+      </button>
+
+      {canModerate && (
+        <>
+          <div className="border-t border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => {
+              onToggleWhitelist(peer.peerId, isWhitelisted);
+              onClose();
+            }}
+            className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+          >
+            <span>{isWhitelisted ? "Remove Whitelist" : "Whitelist Peer"}</span>
+            {isWhitelisted && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onKick(peer);
+              onClose();
+            }}
+            className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+          >
+            <span>Kick Peer</span>
+            <IconKick className="w-3.5 h-3.5 text-zinc-400" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onBlock(peer);
+              onClose();
+            }}
+            className="w-full px-3 py-[7px] text-[12px] font-normal text-[#fca5a5] hover:bg-[#452227] transition-colors flex items-center justify-between gap-2"
+          >
+            <span>Block Peer</span>
+            <IconBlock className="w-3.5 h-3.5" />
+          </button>
+        </>
+      )}
     </div>
   );
 }
