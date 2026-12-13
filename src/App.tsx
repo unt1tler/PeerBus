@@ -17,12 +17,13 @@ import {
   IconLink,
   IconLock,
   IconMinus,
+  IconPanelClose,
+  IconPanelOpen,
   IconPin,
   IconPlus,
   IconPower,
   IconSearch,
   IconShield,
-  IconSidebar,
   IconTrash,
   IconTuning,
   IconUnlock,
@@ -306,7 +307,7 @@ export default function App() {
           : "Rooms";
 
   return (
-    <div className="relative h-screen w-screen flex overflow-hidden bg-transparent text-zinc-100 select-none font-normal">
+    <div className="relative h-screen w-screen flex overflow-hidden bg-[#24252a]/45 text-zinc-100 select-none font-normal">
       <div
         onMouseDown={() => void appWindow.startResizeDragging("West")}
         className="fixed left-0 top-1 bottom-1 w-1 z-50 cursor-ew-resize"
@@ -331,59 +332,60 @@ export default function App() {
       <aside
         style={{
           width: showNavPane ? navWidth : 0,
-          opacity: showNavPane ? 1 : 0,
           transition:
             resizingPane === "nav"
               ? "none"
-              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease",
+              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className="relative shrink-0 flex flex-col justify-between overflow-hidden"
+        className={`relative shrink-0 flex flex-col justify-between overflow-hidden ${
+          showNavPane ? "" : "pointer-events-none"
+        }`}
       >
         <div style={{ width: navWidth }} className="flex flex-col min-h-0 flex-1">
           <div
             data-tauri-drag-region
-            className="h-9 px-3 flex items-center justify-between"
+            className="h-10 px-3 flex items-center justify-between"
           >
-            <span className="px-2 text-[12.5px] text-zinc-100 pointer-events-none">
+            <span className="px-2.5 text-[13px] text-zinc-100 pointer-events-none">
               PeerBus
             </span>
             <button
               onClick={() => setShowNavPane(false)}
-              className="p-1 rounded-[5px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+              className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
               title="Hide sidebar"
             >
-              <IconSidebar className="w-[14px] h-[14px]" />
+              <IconPanelClose className="w-[15px] h-[15px]" />
             </button>
           </div>
 
-          <div className="px-3 pb-2">
-            <div className="h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] bg-white/[0.07]">
-              <IconSearch className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+          <div className="px-3 pb-2.5">
+            <div className="h-[27px] px-2.5 flex items-center gap-2 rounded-[7px] bg-white/[0.07]">
+              <IconSearch className="w-[14px] h-[14px] text-zinc-400 shrink-0" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search..."
-                className="w-full bg-transparent text-[11.5px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
+                className="w-full bg-transparent text-[12px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
               />
             </div>
           </div>
 
-          <nav className="px-3 space-y-0.5">
+          <nav className="px-3 space-y-1">
             {network && (
               <button
                 onClick={() => {
                   setNav("active");
                   setFocus({ kind: "room" });
                 }}
-                className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+                className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                   nav === "active"
-                    ? "bg-white/[0.12] text-white"
+                    ? "bg-white/[0.13] text-white"
                     : "text-zinc-300/90 hover:bg-white/[0.06]"
                 }`}
               >
-                <span className="flex items-center gap-2 truncate">
-                  <IconPin className="w-[14px] h-[14px] shrink-0" />
+                <span className="flex items-center gap-2.5 truncate">
+                  <IconPin className="w-[15px] h-[15px] shrink-0" />
                   <span className="truncate">{network.roomName}</span>
                 </span>
                 <span className="text-[11px] text-zinc-400 font-mono">
@@ -397,14 +399,14 @@ export default function App() {
                 setNav("host");
                 setFocus({ kind: "host" });
               }}
-              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "host"
-                  ? "bg-white/[0.12] text-white"
+                  ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
             >
-              <span className="flex items-center gap-2">
-                <IconAdd className="w-[14px] h-[14px] shrink-0" />
+              <span className="flex items-center gap-2.5">
+                <IconAdd className="w-[15px] h-[15px] shrink-0" />
                 <span>Host Room</span>
               </span>
             </button>
@@ -414,28 +416,28 @@ export default function App() {
                 setNav("join");
                 setFocus({ kind: "join" });
               }}
-              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "join"
-                  ? "bg-white/[0.12] text-white"
+                  ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
             >
-              <span className="flex items-center gap-2">
-                <IconLink className="w-[14px] h-[14px] shrink-0" />
+              <span className="flex items-center gap-2.5">
+                <IconLink className="w-[15px] h-[15px] shrink-0" />
                 <span>Join Room</span>
               </span>
             </button>
 
             <button
               onClick={() => setNav("recent")}
-              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "recent"
-                  ? "bg-white/[0.12] text-white"
+                  ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
             >
-              <span className="flex items-center gap-2">
-                <IconHistory className="w-[14px] h-[14px] shrink-0" />
+              <span className="flex items-center gap-2.5">
+                <IconHistory className="w-[15px] h-[15px] shrink-0" />
                 <span>Recent</span>
               </span>
               {state && state.recentRooms.length > 0 && (
@@ -446,7 +448,7 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="mt-3.5 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
+          <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
             <span>Network</span>
             <button
               onClick={() => {
@@ -460,20 +462,20 @@ export default function App() {
             </button>
           </div>
 
-          <div className="mt-1 px-3 space-y-0.5 overflow-y-auto flex-1">
+          <div className="mt-1.5 px-3 space-y-1 overflow-y-auto flex-1">
             <button
               onClick={() => {
                 setNav("settings");
                 setFocus({ kind: "settings" });
               }}
-              className={`w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] transition-colors ${
+              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "settings"
-                  ? "bg-white/[0.12] text-white"
+                  ? "bg-white/[0.13] text-white"
                   : "text-zinc-300/90 hover:bg-white/[0.06]"
               }`}
             >
-              <span className="flex items-center gap-2">
-                <IconTuning className="w-[14px] h-[14px] shrink-0" />
+              <span className="flex items-center gap-2.5">
+                <IconTuning className="w-[15px] h-[15px] shrink-0" />
                 <span>Settings</span>
               </span>
             </button>
@@ -482,20 +484,20 @@ export default function App() {
               <button
                 key={room.lobbyId}
                 onClick={() => loadRecentRoom(room)}
-                className="w-full h-[25px] px-2 flex items-center justify-between rounded-[6px] text-[12px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+                className="w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
               >
-                <span className="flex items-center gap-2 min-w-0">
-                  <IconLaptop className="w-[14px] h-[14px] text-zinc-400 shrink-0" />
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <IconLaptop className="w-[15px] h-[15px] text-zinc-400 shrink-0" />
                   <span className="truncate">{room.name}</span>
                 </span>
-                <span className="text-[10.5px] text-zinc-400/80 capitalize">
+                <span className="text-[11px] text-zinc-400/80 capitalize">
                   {room.role}
                 </span>
               </button>
             ))}
           </div>
 
-          <div className="h-8 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+          <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
             <button
               onClick={() =>
                 state?.identity.peerId && copyText("self-id", state.identity.peerId)
@@ -538,30 +540,31 @@ export default function App() {
       <section
         style={{
           width: showListPane ? listWidth : 0,
-          opacity: showListPane ? 1 : 0,
           transition:
             resizingPane === "list"
               ? "none"
-              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease",
+              : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className="relative shrink-0 flex flex-col bg-transparent overflow-hidden"
+        className={`relative shrink-0 flex flex-col bg-black/[0.06] overflow-hidden ${
+          showListPane ? "" : "pointer-events-none"
+        }`}
       >
         <div style={{ width: listWidth }} className="flex flex-col flex-1 min-h-0">
           <div
             data-tauri-drag-region
-            className="h-9 px-3.5 flex items-center justify-between gap-2"
+            className="h-10 px-3.5 flex items-center justify-between gap-2"
           >
             <div className="flex items-center gap-1.5 min-w-0">
               {!showNavPane && (
                 <button
                   onClick={() => setShowNavPane(true)}
-                  className="p-1 rounded-[5px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                  className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                   title="Show sidebar"
                 >
-                  <IconSidebar className="w-3.5 h-3.5" />
+                  <IconPanelOpen className="w-[15px] h-[15px]" />
                 </button>
               )}
-              <span className="text-[12.5px] text-zinc-100 truncate pointer-events-none">
+              <span className="text-[13px] text-zinc-100 truncate pointer-events-none">
                 {listPaneTitle}
               </span>
             </div>
@@ -576,39 +579,39 @@ export default function App() {
                     setFocus({ kind: "host" });
                   }
                 }}
-                className="w-5 h-5 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
+                className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
                 title={network && isHost ? "Copy Invite" : "New Room"}
               >
                 {copiedKey === "invite-plus" ? (
-                  <IconCheck className="w-3 h-3 text-emerald-400" />
+                  <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
-                  <IconPlus className="w-3 h-3" />
+                  <IconPlus className="w-3.5 h-3.5" />
                 )}
               </button>
               <button
                 onClick={() => setShowListPane(false)}
-                className="w-5 h-5 rounded-[5px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
+                className="w-6 h-6 rounded-[6px] hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
                 title="Hide list panel"
               >
-                <IconClose className="w-3 h-3" />
+                <IconClose className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="px-2.5 pb-3 space-y-1 overflow-y-auto flex-1 flex flex-col">
+          <div className="px-3 pb-3 space-y-1.5 overflow-y-auto flex-1 flex flex-col">
             {nav === "active" && network && (
               <>
                 <button
                   onClick={() => setFocus({ kind: "room" })}
-                  className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
                     focus.kind === "room"
-                      ? "bg-white/[0.12] text-white"
+                      ? "bg-white/[0.13] text-white"
                       : "hover:bg-white/[0.06] text-zinc-200"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] truncate">{network.roomName}</span>
-                    <IconPin className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span className="text-[13px] truncate">{network.roomName}</span>
+                    <IconPin className="w-[15px] h-[15px] text-zinc-300 shrink-0" />
                   </div>
                   <div className="text-[11px] text-zinc-300/80 mt-0.5 font-mono">
                     {network.virtualIp} • {network.peers.length} online
@@ -618,15 +621,15 @@ export default function App() {
                 {isHost && (
                   <button
                     onClick={() => setFocus({ kind: "controls" })}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
+                    className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
                       focus.kind === "controls"
-                        ? "bg-white/[0.12] text-white"
+                        ? "bg-white/[0.13] text-white"
                         : "hover:bg-white/[0.06] text-zinc-200"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12.5px]">Room Controls</span>
-                      <IconTuning className="w-3.5 h-3.5 text-zinc-400" />
+                      <span className="text-[13px]">Room Controls</span>
+                      <IconTuning className="w-[15px] h-[15px] text-zinc-400" />
                     </div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">
                       {network.lobbyInfo.locked ? "Locked" : "Open"} •{" "}
@@ -643,14 +646,14 @@ export default function App() {
                     <button
                       key={peer.peerId}
                       onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-[7px] transition-colors ${
+                      className={`w-full text-left px-3 py-2 rounded-[8px] transition-colors ${
                         active
-                          ? "bg-white/[0.12] text-white"
+                          ? "bg-white/[0.13] text-white"
                           : "hover:bg-white/[0.06] text-zinc-200"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] truncate">{peer.displayName}</span>
+                        <span className="text-[13px] truncate">{peer.displayName}</span>
                         <span className="text-[11px] font-mono text-zinc-400">
                           {peer.pingMs != null ? `${peer.pingMs}ms` : ""}
                         </span>
@@ -768,25 +771,25 @@ export default function App() {
       >
         <header
           data-tauri-drag-region
-          className="h-9 shrink-0 flex items-start justify-between pl-4"
+          className="h-10 shrink-0 flex items-start justify-between pl-4"
         >
-          <div className="h-9 flex items-center gap-1 min-w-0 overflow-hidden">
+          <div className="h-10 flex items-center gap-1 min-w-0 overflow-hidden">
             {!showNavPane && !showListPane && (
               <button
                 onClick={() => setShowNavPane(true)}
-                className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                 title="Show sidebar"
               >
-                <IconSidebar className="w-3.5 h-3.5" />
+                <IconPanelOpen className="w-[15px] h-[15px]" />
               </button>
             )}
             {!showListPane && (
               <button
                 onClick={() => setShowListPane(true)}
-                className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
                 title="Show list panel"
               >
-                <IconColumns className="w-3.5 h-3.5" />
+                <IconColumns className="w-[15px] h-[15px]" />
               </button>
             )}
             {network && (
