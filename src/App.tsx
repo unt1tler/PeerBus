@@ -530,11 +530,17 @@ export default function App() {
             data-tauri-drag-region
             className="h-10 pl-3 pr-0 flex items-start justify-between"
           >
-            <div className="h-10 flex items-center justify-between flex-1 pr-2">
+            <div
+              data-tauri-drag-region
+              className="h-10 flex items-center justify-between flex-1 pr-2"
+            >
               <span className="px-2.5 text-[13px] text-zinc-100 pointer-events-none">
                 PeerBus
               </span>
-              <div className="flex items-center gap-1">
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                className="flex items-center gap-1"
+              >
                 <button
                   onClick={() => togglePane(navIsRightmost ? "canvas" : "nav")}
                   onContextMenu={openPaneMenu}
@@ -735,10 +741,17 @@ export default function App() {
             data-tauri-drag-region
             className="h-10 pl-3.5 pr-0 flex items-start justify-between gap-2"
           >
-            <div className="h-10 flex items-center justify-between gap-2 flex-1 min-w-0 pr-3">
-              <div className="flex items-center gap-1.5 min-w-0">
+            <div
+              data-tauri-drag-region
+              className="h-10 flex items-center justify-between gap-2 flex-1 min-w-0 pr-3"
+            >
+              <div
+                data-tauri-drag-region
+                className="flex items-center gap-1.5 min-w-0 flex-1 h-full"
+              >
                 {!showNavPane && (
                   <button
+                    onMouseDown={(e) => e.stopPropagation()}
                     onClick={() => setShowNavPane(true)}
                     onContextMenu={openPaneMenu}
                     className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
@@ -752,7 +765,10 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                className="flex items-center gap-1 shrink-0"
+              >
                 <button
                   onClick={() => {
                     if (network && isHost && network.inviteTicket && showCanvasPane) {
@@ -994,9 +1010,13 @@ export default function App() {
             data-tauri-drag-region
             className="h-10 shrink-0 flex items-start justify-between pl-4"
           >
-            <div className="h-10 flex items-center gap-1 min-w-0 overflow-hidden">
+            <div
+              data-tauri-drag-region
+              className="h-10 flex items-center gap-1 min-w-0 flex-1 overflow-hidden"
+            >
               {!showNavPane && !showListPane && (
                 <button
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={() => setShowNavPane(true)}
                   onContextMenu={openPaneMenu}
                   className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
@@ -1007,6 +1027,7 @@ export default function App() {
               )}
               {!showListPane && (
                 <button
+                  onMouseDown={(e) => e.stopPropagation()}
                   onClick={() => setShowListPane(true)}
                   onContextMenu={openPaneMenu}
                   className="p-1.5 rounded-[6px] text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
@@ -1016,7 +1037,10 @@ export default function App() {
                 </button>
               )}
               {network && (
-                <div className="ml-1 flex items-center gap-1 text-[11px] truncate">
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="ml-1 flex items-center gap-1 text-[11px] truncate"
+                >
                   <button
                     onClick={() => copyText("pill-ip", network.virtualIp)}
                     className="px-2 py-1 rounded-md font-mono text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1 shrink-0"
