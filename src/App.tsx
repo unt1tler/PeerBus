@@ -1,31 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Ban,
-  Check,
-  Clock,
-  Copy,
-  Download,
-  FolderOpen,
-  Link2,
-  Lock,
-  Minus,
-  Network,
-  PanelLeft,
-  Pin,
-  Plus,
-  Power,
-  Search,
-  Settings,
-  Shield,
-  SlidersHorizontal,
-  Square,
-  Trash2,
-  Unlock,
-  UserMinus,
-  X,
-} from "lucide-react";
+  RiAddLine,
+  RiCheckLine,
+  RiCheckboxBlankLine,
+  RiCloseLine,
+  RiDeleteBinLine,
+  RiDownloadLine,
+  RiFileCopyLine,
+  RiFolderOpenLine,
+  RiForbidLine,
+  RiGlobalLine,
+  RiLayoutColumnLine,
+  RiLink,
+  RiLockLine,
+  RiLockUnlockLine,
+  RiPushpinLine,
+  RiSearchLine,
+  RiSettings3Line,
+  RiShieldLine,
+  RiShutDownLine,
+  RiSideBarLine,
+  RiEqualizerLine,
+  RiSubtractLine,
+  RiTimeLine,
+  RiUserUnfollowLine,
+} from "@remixicon/react";
 import { api } from "./api";
+import { CustomCheckbox, CustomSelect } from "./components";
 import type { AppStateSnapshot, ConnectedPeerInfo, RecentRoom } from "./types";
 
 type NavSection = "active" | "host" | "join" | "recent" | "settings";
@@ -36,6 +38,15 @@ type CanvasFocus =
   | { kind: "host" }
   | { kind: "join" }
   | { kind: "settings" };
+
+const MAX_PEERS_OPTIONS = [
+  { value: 2, label: "2 peers" },
+  { value: 4, label: "4 peers" },
+  { value: 8, label: "8 peers" },
+  { value: 16, label: "16 peers" },
+  { value: 32, label: "32 peers" },
+  { value: 64, label: "64 peers" },
+];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -58,16 +69,16 @@ function formatNatPath(path: ConnectedPeerInfo["natPath"]): string {
   }
 }
 
-function shortenPeerId(id: string): string {
-  if (id.length <= 16) return id;
-  return `${id.slice(0, 9)}...${id.slice(-5)}`;
-}
-
 export default function App() {
   const [state, setState] = useState<AppStateSnapshot | null>(null);
   const [nav, setNav] = useState<NavSection>("host");
   const [focus, setFocus] = useState<CanvasFocus>({ kind: "host" });
+
+  const [showNavPane, setShowNavPane] = useState(true);
   const [showListPane, setShowListPane] = useState(true);
+  const [navWidth, setNavWidth] = useState(210);
+  const [listWidth, setListWidth] = useState(236);
+
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,6 +153,26 @@ export default function App() {
       setFocus({ kind: "host" });
     }
   }, [network, nav, focus.kind]);
+
+  const startResize = (target: "nav" | "list", startX: number) => {
+    const initial = target === "nav" ? navWidth : listWidth;
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - startX;
+      if (target === "nav") {
+        setNavWidth(Math.max(172, Math.min(300, initial + delta)));
+      } else {
+        setListWidth(Math.max(190, Math.min(340, initial + delta)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+    };
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const copyText = (key: string, value: string) => {
     void navigator.clipboard.writeText(value);
@@ -273,226 +304,274 @@ export default function App() {
           : "Rooms";
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden rounded-[12px] border border-white/[0.11] bg-[#2a2b2f]/55 text-zinc-100 select-none">
-      <aside className="w-[214px] shrink-0 flex flex-col justify-between border-r border-white/[0.08]">
-        <div className="flex flex-col min-h-0">
-          <div
-            data-tauri-drag-region
-            className="h-12 px-3.5 flex items-center justify-between"
-          >
-            <div className="flex items-center gap-2 pointer-events-none">
-              <div className="w-2.5 h-2.5 rounded-full bg-zinc-200/80" />
-              <span className="text-[13px] font-medium tracking-tight text-zinc-100">
+    <div className="relative h-screen w-screen flex overflow-hidden bg-[#2b2a2f]/40 text-zinc-100 select-none">
+      <div
+        onMouseDown={() => void appWindow.startResizeDragging("West")}
+        className="fixed left-0 top-1 bottom-1 w-1 z-50 cursor-ew-resize"
+      />
+      <div
+        onMouseDown={() => void appWindow.startResizeDragging("East")}
+        className="fixed right-0 top-9 bottom-1 w-1 z-50 cursor-ew-resize"
+      />
+      <div
+        onMouseDown={() => void appWindow.startResizeDragging("South")}
+        className="fixed left-1 right-1 bottom-0 h-1 z-50 cursor-ns-resize"
+      />
+      <div
+        onMouseDown={() => void appWindow.startResizeDragging("SouthWest")}
+        className="fixed left-0 bottom-0 w-2 h-2 z-50 cursor-nesw-resize"
+      />
+      <div
+        onMouseDown={() => void appWindow.startResizeDragging("SouthEast")}
+        className="fixed right-0 bottom-0 w-2 h-2 z-50 cursor-nwse-resize"
+      />
+
+      {showNavPane && (
+        <aside
+          style={{ width: navWidth }}
+          className="relative shrink-0 flex flex-col justify-between"
+        >
+          <div className="flex flex-col min-h-0 flex-1">
+            <div
+              data-tauri-drag-region
+              className="h-11 px-3 flex items-center justify-between"
+            >
+              <span className="px-2 text-[13px] font-medium tracking-tight text-zinc-100 pointer-events-none">
                 PeerBus
               </span>
+              <button
+                onClick={() => setShowNavPane(false)}
+                className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                title="Hide sidebar"
+              >
+                <RiSideBarLine className="w-4 h-4" />
+              </button>
             </div>
-            <button
-              onClick={() => setShowListPane((v) => !v)}
-              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
-              title="Toggle list panel"
-            >
-              <PanelLeft className="w-3.5 h-3.5" />
-            </button>
-          </div>
 
-          <div className="px-3 pb-2.5">
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] bg-white/[0.07] border border-white/[0.06]">
-              <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search PeerBus..."
-                className="w-full bg-transparent text-[12px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
-              />
+            <div className="px-3 pb-2.5">
+              <div className="h-8 px-2.5 flex items-center gap-2 rounded-[8px] bg-white/[0.07] border border-white/[0.06]">
+                <RiSearchLine className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search..."
+                  className="w-full bg-transparent text-[12px] text-zinc-100 placeholder-zinc-400/80 focus:outline-none"
+                />
+              </div>
             </div>
-          </div>
 
-          <nav className="px-2.5 space-y-0.5">
-            {network && (
+            <nav className="px-3 space-y-0.5">
+              {network && (
+                <button
+                  onClick={() => {
+                    setNav("active");
+                    setFocus({ kind: "room" });
+                  }}
+                  className={`w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                    nav === "active"
+                      ? "bg-white/[0.13] text-white font-medium"
+                      : "text-zinc-300/90 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <RiPushpinLine className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{network.roomName}</span>
+                  </span>
+                  <span className="text-[11px] text-zinc-400 font-mono">
+                    {network.peers.length}
+                  </span>
+                </button>
+              )}
+
               <button
                 onClick={() => {
-                  setNav("active");
-                  setFocus({ kind: "room" });
+                  setNav("host");
+                  setFocus({ kind: "host" });
                 }}
-                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] transition-colors ${
-                  nav === "active"
+                className={`w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                  nav === "host"
                     ? "bg-white/[0.13] text-white font-medium"
                     : "text-zinc-300/90 hover:bg-white/[0.06]"
                 }`}
               >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Pin className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{network.roomName}</span>
-                </span>
-                <span className="text-[11px] text-zinc-400 font-mono">
-                  {network.peers.length}
+                <span className="flex items-center gap-2.5">
+                  <RiAddLine className="w-4 h-4 shrink-0" />
+                  <span>Host Room</span>
                 </span>
               </button>
-            )}
 
-            <button
-              onClick={() => {
-                setNav("host");
-                setFocus({ kind: "host" });
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] transition-colors ${
-                nav === "host"
-                  ? "bg-white/[0.13] text-white font-medium"
-                  : "text-zinc-300/90 hover:bg-white/[0.06]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Host Room</span>
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                setNav("join");
-                setFocus({ kind: "join" });
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] transition-colors ${
-                nav === "join"
-                  ? "bg-white/[0.13] text-white font-medium"
-                  : "text-zinc-300/90 hover:bg-white/[0.06]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Link2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Join Room</span>
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                setNav("recent");
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] transition-colors ${
-                nav === "recent"
-                  ? "bg-white/[0.13] text-white font-medium"
-                  : "text-zinc-300/90 hover:bg-white/[0.06]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Clock className="w-3.5 h-3.5 shrink-0" />
-                <span>Recent</span>
-              </span>
-              {state && state.recentRooms.length > 0 && (
-                <span className="text-[11px] text-zinc-400">
-                  {state.recentRooms.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => {
-                setNav("settings");
-                setFocus({ kind: "settings" });
-              }}
-              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] transition-colors ${
-                nav === "settings"
-                  ? "bg-white/[0.13] text-white font-medium"
-                  : "text-zinc-300/90 hover:bg-white/[0.06]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <Settings className="w-3.5 h-3.5 shrink-0" />
-                <span>Settings</span>
-              </span>
-            </button>
-          </nav>
-
-          <div className="mt-5 px-3 flex items-center justify-between text-[11px] font-medium text-zinc-400/90">
-            <span>Rooms</span>
-            <button
-              onClick={() => {
-                setNav("host");
-                setFocus({ kind: "host" });
-              }}
-              className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08]"
-              title="New Room"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-1 px-2.5 space-y-0.5 overflow-y-auto flex-1">
-            {filteredRecent.slice(0, 8).map((room) => (
               <button
-                key={room.lobbyId}
-                onClick={() => loadRecentRoom(room)}
-                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-[8px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+                onClick={() => {
+                  setNav("join");
+                  setFocus({ kind: "join" });
+                }}
+                className={`w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                  nav === "join"
+                    ? "bg-white/[0.13] text-white font-medium"
+                    : "text-zinc-300/90 hover:bg-white/[0.06]"
+                }`}
               >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Network className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                  <span className="truncate">{room.name}</span>
-                </span>
-                <span className="text-[11px] text-zinc-500 capitalize">
-                  {room.role}
+                <span className="flex items-center gap-2.5">
+                  <RiLink className="w-4 h-4 shrink-0" />
+                  <span>Join Room</span>
                 </span>
               </button>
-            ))}
-          </div>
-        </div>
 
-        <div className="p-3 border-t border-white/[0.07]">
-          <div className="px-2 py-1.5 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-zinc-200 truncate">
-                {state?.identity.displayName ?? "Player"}
-              </div>
               <button
-                onClick={() =>
-                  state?.identity.peerId && copyText("self-id", state.identity.peerId)
-                }
-                className="text-[11px] font-mono text-zinc-400/90 hover:text-zinc-200 transition-colors"
+                onClick={() => setNav("recent")}
+                className={`w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                  nav === "recent"
+                    ? "bg-white/[0.13] text-white font-medium"
+                    : "text-zinc-300/90 hover:bg-white/[0.06]"
+                }`}
               >
-                {copiedKey === "self-id"
-                  ? "Copied ID"
-                  : state?.identity.peerId
-                    ? shortenPeerId(state.identity.peerId)
-                    : ""}
+                <span className="flex items-center gap-2.5">
+                  <RiTimeLine className="w-4 h-4 shrink-0" />
+                  <span>Recent</span>
+                </span>
+                {state && state.recentRooms.length > 0 && (
+                  <span className="text-[11px] text-zinc-400">
+                    {state.recentRooms.length}
+                  </span>
+                )}
               </button>
-            </div>
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                online ? "bg-emerald-400" : "bg-zinc-500/60"
-              }`}
-              title={online ? network?.virtualIp : "Offline"}
-            />
-          </div>
-        </div>
-      </aside>
 
-      {showListPane && (
-        <section className="w-[244px] shrink-0 flex flex-col bg-black/[0.06]">
-          <div
-            data-tauri-drag-region
-            className="h-12 px-4 flex items-center justify-between"
-          >
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100 truncate pointer-events-none">
-              {listPaneTitle}
-            </h2>
-            <button
-              onClick={() => {
-                if (network && isHost && network.inviteTicket) {
-                  copyText("invite-plus", network.inviteTicket);
-                } else {
+              <button
+                onClick={() => {
+                  setNav("settings");
+                  setFocus({ kind: "settings" });
+                }}
+                className={`w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                  nav === "settings"
+                    ? "bg-white/[0.13] text-white font-medium"
+                    : "text-zinc-300/90 hover:bg-white/[0.06]"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <RiSettings3Line className="w-4 h-4 shrink-0" />
+                  <span>Settings</span>
+                </span>
+              </button>
+            </nav>
+
+            <div className="mt-4 px-5 flex items-center justify-between text-[11px] font-medium text-zinc-400/90">
+              <span>Rooms</span>
+              <button
+                onClick={() => {
                   setNav("host");
                   setFocus({ kind: "host" });
-                }
-              }}
-              className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.08] flex items-center justify-center text-zinc-200 transition-colors"
-              title={network && isHost ? "Copy Invite" : "New Room"}
+                }}
+                className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08]"
+                title="New Room"
+              >
+                <RiAddLine className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="mt-1 px-3 space-y-0.5 overflow-y-auto flex-1">
+              {filteredRecent.slice(0, 8).map((room) => (
+                <button
+                  key={room.lobbyId}
+                  onClick={() => loadRecentRoom(room)}
+                  className="w-full h-8 px-2.5 flex items-center justify-between rounded-[7px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <RiGlobalLine className="w-4 h-4 text-zinc-400 shrink-0" />
+                    <span className="truncate">{room.name}</span>
+                  </span>
+                  <span className="text-[11px] text-zinc-500 capitalize">
+                    {room.role}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
+            <button
+              onClick={() =>
+                state?.identity.peerId && copyText("self-id", state.identity.peerId)
+              }
+              className="text-zinc-300/85 hover:text-white truncate transition-colors"
+              title={
+                state?.identity.peerId
+                  ? `Copy Peer ID (${state.identity.peerId})`
+                  : undefined
+              }
             >
-              {copiedKey === "invite-plus" ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
+              {copiedKey === "self-id"
+                ? "Copied ID"
+                : state?.identity.displayName ?? "Player"}
             </button>
+            <span className="flex items-center gap-1.5 text-zinc-400 font-mono shrink-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  online ? "bg-emerald-400" : "bg-zinc-500/70"
+                }`}
+              />
+              <span>{online ? network?.virtualIp : "Offline"}</span>
+            </span>
+          </div>
+
+          <div
+            onMouseDown={(e) => startResize("nav", e.clientX)}
+            className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize border-r border-white/[0.07] hover:border-white/25 transition-colors z-20"
+          />
+        </aside>
+      )}
+
+      {showListPane && (
+        <section
+          style={{ width: listWidth }}
+          className="relative shrink-0 flex flex-col bg-black/[0.05]"
+        >
+          <div
+            data-tauri-drag-region
+            className="h-11 px-4 flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {!showNavPane && (
+                <button
+                  onClick={() => setShowNavPane(true)}
+                  className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors shrink-0"
+                  title="Show sidebar"
+                >
+                  <RiSideBarLine className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <h2 className="text-[14px] font-semibold tracking-tight text-zinc-100 truncate pointer-events-none">
+                {listPaneTitle}
+              </h2>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => {
+                  if (network && isHost && network.inviteTicket) {
+                    copyText("invite-plus", network.inviteTicket);
+                  } else {
+                    setNav("host");
+                    setFocus({ kind: "host" });
+                  }
+                }}
+                className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.14] flex items-center justify-center text-zinc-200 transition-colors"
+                title={network && isHost ? "Copy Invite" : "New Room"}
+              >
+                {copiedKey === "invite-plus" ? (
+                  <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <RiAddLine className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                onClick={() => setShowListPane(false)}
+                className="w-6 h-6 rounded-md hover:bg-white/[0.08] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors"
+                title="Hide list panel"
+              >
+                <RiCloseLine className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="px-3 pb-3 space-y-1.5 overflow-y-auto flex-1">
@@ -500,7 +579,7 @@ export default function App() {
               <>
                 <button
                   onClick={() => setFocus({ kind: "room" })}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-[10px] transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-[9px] transition-colors ${
                     focus.kind === "room"
                       ? "bg-white/[0.16] text-white"
                       : "hover:bg-white/[0.06] text-zinc-200"
@@ -510,7 +589,7 @@ export default function App() {
                     <span className="text-[13px] font-semibold truncate">
                       {network.roomName}
                     </span>
-                    <Pin className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <RiPushpinLine className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                   </div>
                   <div className="text-[11px] text-zinc-300/80 mt-0.5 font-mono">
                     {network.virtualIp} • {network.peers.length} online
@@ -520,7 +599,7 @@ export default function App() {
                 {isHost && (
                   <button
                     onClick={() => setFocus({ kind: "controls" })}
-                    className={`w-full text-left px-3.5 py-2.5 rounded-[10px] transition-colors ${
+                    className={`w-full text-left px-3 py-2 rounded-[9px] transition-colors ${
                       focus.kind === "controls"
                         ? "bg-white/[0.16] text-white"
                         : "hover:bg-white/[0.06] text-zinc-200"
@@ -528,7 +607,7 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[13px] font-medium">Room Controls</span>
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+                      <RiEqualizerLine className="w-3.5 h-3.5 text-zinc-400" />
                     </div>
                     <div className="text-[11px] text-zinc-400 mt-0.5">
                       {network.lobbyInfo.locked ? "Locked" : "Open"} •{" "}
@@ -547,7 +626,7 @@ export default function App() {
                     <button
                       key={peer.peerId}
                       onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
-                      className={`w-full text-left px-3.5 py-2 rounded-[10px] transition-colors ${
+                      className={`w-full text-left px-3 py-2 rounded-[9px] transition-colors ${
                         active
                           ? "bg-white/[0.16] text-white"
                           : "hover:bg-white/[0.06] text-zinc-200"
@@ -578,7 +657,7 @@ export default function App() {
                     setNav("host");
                     setFocus({ kind: "host" });
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-[10px] transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-[9px] transition-colors ${
                     focus.kind === "host"
                       ? "bg-white/[0.16] text-white"
                       : "hover:bg-white/[0.06] text-zinc-200"
@@ -595,7 +674,7 @@ export default function App() {
                     setNav("join");
                     setFocus({ kind: "join" });
                   }}
-                  className={`w-full text-left px-3.5 py-2.5 rounded-[10px] transition-colors ${
+                  className={`w-full text-left px-3 py-2 rounded-[9px] transition-colors ${
                     focus.kind === "join"
                       ? "bg-white/[0.16] text-white"
                       : "hover:bg-white/[0.06] text-zinc-200"
@@ -620,7 +699,7 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
-                      className="group cursor-pointer px-3.5 py-2.5 rounded-[10px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
+                      className="group cursor-pointer px-3 py-2 rounded-[9px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="text-[13px] font-medium text-zinc-100 truncate">
@@ -638,7 +717,7 @@ export default function App() {
                         className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity"
                         title="Remove"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <RiDeleteBinLine className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ))
@@ -649,7 +728,7 @@ export default function App() {
             {nav === "settings" && (
               <button
                 onClick={() => setFocus({ kind: "settings" })}
-                className="w-full text-left px-3.5 py-2.5 rounded-[10px] bg-white/[0.16] text-white"
+                className="w-full text-left px-3 py-2 rounded-[9px] bg-white/[0.16] text-white"
               >
                 <div className="text-[13px] font-semibold">Identity & Network</div>
                 <div className="text-[11px] text-zinc-300/80 mt-0.5">
@@ -658,110 +737,139 @@ export default function App() {
               </button>
             )}
           </div>
+
+          <div
+            onMouseDown={(e) => startResize("list", e.clientX)}
+            className="absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-white/[0.12] transition-colors z-20"
+          />
         </section>
       )}
 
-      <main className="flex-1 min-w-0 bg-[#222326] rounded-l-[14px] shadow-[-4px_0_24px_rgba(0,0,0,0.22)] border-l border-white/[0.06] flex flex-col overflow-hidden">
+      <main
+        className={`flex-1 min-w-0 bg-[#26252A] flex flex-col overflow-hidden ${
+          showNavPane || showListPane ? "rounded-l-[12px] border-l border-white/[0.06]" : ""
+        }`}
+      >
         <header
           data-tauri-drag-region
-          className="h-12 px-5 shrink-0 flex items-center justify-end gap-2"
+          className="h-9 shrink-0 flex items-start justify-between pl-4"
         >
-          {network && (
-            <div className="flex items-center gap-1.5 px-1.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.08]">
+          <div className="h-9 flex items-center gap-1">
+            {!showNavPane && !showListPane && (
               <button
-                onClick={() => copyText("pill-ip", network.virtualIp)}
-                className="px-2.5 py-1 rounded-full text-[11px] font-mono text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center gap-1.5"
-                title="Copy Virtual IP"
+                onClick={() => setShowNavPane(true)}
+                className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                title="Show sidebar"
               >
-                <span>{network.virtualIp}</span>
-                {copiedKey === "pill-ip" && (
-                  <Check className="w-3 h-3 text-emerald-400" />
-                )}
+                <RiSideBarLine className="w-3.5 h-3.5" />
               </button>
-              {isHost && network.inviteTicket && (
+            )}
+            {!showListPane && (
+              <button
+                onClick={() => setShowListPane(true)}
+                className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                title="Show list panel"
+              >
+                <RiLayoutColumnLine className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {network && (
+              <div className="ml-1 flex items-center gap-1 text-[11px]">
                 <button
-                  onClick={() => copyText("pill-invite", network.inviteTicket!)}
-                  className="px-2.5 py-1 rounded-full text-[11px] text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center gap-1.5"
+                  onClick={() => copyText("pill-ip", network.virtualIp)}
+                  className="px-2 py-1 rounded-md font-mono text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1"
+                  title="Copy Virtual IP"
                 >
-                  {copiedKey === "pill-invite" ? (
-                    <Check className="w-3 h-3 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-zinc-400" />
+                  <span>{network.virtualIp}</span>
+                  {copiedKey === "pill-ip" && (
+                    <RiCheckLine className="w-3 h-3 text-emerald-400" />
                   )}
-                  <span>{copiedKey === "pill-invite" ? "Copied" : "Invite"}</span>
                 </button>
-              )}
-              <button
-                disabled={busy}
-                onClick={() => void runAction(api.leaveNetwork)}
-                className="px-2.5 py-1 rounded-full text-[11px] text-zinc-300 hover:text-white hover:bg-white/[0.08] transition-colors flex items-center gap-1"
-              >
-                <Power className="w-3 h-3" />
-                <span>{isHost ? "Stop" : "Leave"}</span>
-              </button>
-            </div>
-          )}
+                {isHost && network.inviteTicket && (
+                  <button
+                    onClick={() => copyText("pill-invite", network.inviteTicket!)}
+                    className="px-2 py-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1"
+                  >
+                    {copiedKey === "pill-invite" ? (
+                      <RiCheckLine className="w-3 h-3 text-emerald-400" />
+                    ) : (
+                      <RiFileCopyLine className="w-3 h-3 text-zinc-400" />
+                    )}
+                    <span>{copiedKey === "pill-invite" ? "Copied" : "Invite"}</span>
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() => void runAction(api.leaveNetwork)}
+                  className="px-2 py-1 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors flex items-center gap-1"
+                >
+                  <RiShutDownLine className="w-3 h-3" />
+                  <span>{isHost ? "Stop" : "Leave"}</span>
+                </button>
+              </div>
+            )}
+          </div>
 
-          <div className="flex items-center gap-0.5 px-1 py-1 rounded-full bg-white/[0.05] border border-white/[0.08]">
+          <div className="flex items-stretch h-[34px] border-l border-white/[0.08]">
             <button
               onClick={() => void appWindow.minimize()}
-              className="w-7 h-6 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+              className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
               title="Minimize"
             >
-              <Minus className="w-3 h-3" />
+              <RiSubtractLine className="w-4 h-4" />
             </button>
             <button
               onClick={() => void appWindow.toggleMaximize()}
-              className="w-7 h-6 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
+              className="w-[46px] flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors"
               title="Maximize"
             >
-              <Square className="w-2.5 h-2.5" />
+              <RiCheckboxBlankLine className="w-3 h-3" />
             </button>
             <button
               onClick={() => void appWindow.close()}
-              className="w-7 h-6 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-red-500/80 transition-colors"
+              className="w-[46px] flex items-center justify-center text-zinc-300 hover:text-white hover:bg-[#c42b1c] transition-colors"
               title="Close"
             >
-              <X className="w-3 h-3" />
+              <RiCloseLine className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto px-10 pt-3 pb-10">
-          <div className="max-w-xl space-y-7">
+        <div className="flex-1 overflow-y-auto px-10 pt-4 pb-10">
+          <div className="max-w-lg space-y-6">
             {error && (
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-300">
+              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-[7px] bg-red-500/10 border border-red-500/20 text-xs text-red-300">
                 <span>{error}</span>
                 <button onClick={() => setError(null)} className="hover:text-white">
-                  <X className="w-3.5 h-3.5" />
+                  <RiCloseLine className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
             {focus.kind === "host" && (
-              <form onSubmit={handleHost} className="space-y-6">
+              <form onSubmit={handleHost} className="space-y-5">
                 <div>
-                  <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                     Host a Room
                   </h1>
-                  <p className="text-[13px] text-zinc-400 mt-1">
-                    Start a private peer-to-peer virtual LAN and share the invite code.
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Start a private peer-to-peer virtual LAN and share the invite.
                   </p>
                 </div>
 
                 {state && (!state.driver.wintunFound || !state.driver.isAdmin) && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 px-3.5 rounded-lg bg-white/[0.04] border border-white/[0.06] text-xs text-zinc-300">
+                  <div className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-[7px] bg-white/[0.04] border border-white/[0.07] text-xs text-zinc-300">
                     <span>
                       {!state.driver.wintunFound
-                        ? "Wintun virtual adapter driver is needed for game LAN routing."
-                        : "Run PeerBus as Administrator to attach the virtual adapter."}
+                        ? "Wintun driver required for game LAN routing."
+                        : "Run as Administrator to attach the virtual adapter."}
                     </span>
                     {!state.driver.wintunFound ? (
                       <button
                         type="button"
                         disabled={downloadingWintun}
                         onClick={() => void handleDownloadWintun()}
-                        className="px-3 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium"
+                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 font-medium"
                       >
                         {downloadingWintun ? "Installing..." : "Install Wintun"}
                       </button>
@@ -769,7 +877,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => void handleRelaunchAdmin()}
-                        className="px-3 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium"
+                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 font-medium"
                       >
                         Restart as Admin
                       </button>
@@ -777,21 +885,21 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">Room Name</label>
+                    <label className="block text-[11px] text-zinc-400 mb-1">Room Name</label>
                     <input
                       type="text"
                       value={hostName}
                       onChange={(e) => setHostName(e.target.value)}
                       placeholder={`${state?.identity.displayName ?? "My"}'s Room`}
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.07] text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">
+                      <label className="block text-[11px] text-zinc-400 mb-1">
                         Password (Optional)
                       </label>
                       <input
@@ -799,41 +907,35 @@ export default function App() {
                         value={hostPassword}
                         onChange={(e) => setHostPassword(e.target.value)}
                         placeholder="Open"
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.07] text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Max Peers</label>
-                      <select
+                      <label className="block text-[11px] text-zinc-400 mb-1">Max Peers</label>
+                      <CustomSelect
                         value={hostMaxPlayers}
-                        onChange={(e) => setHostMaxPlayers(Number(e.target.value))}
-                        className="w-full px-3.5 py-2.5 rounded-lg bg-[#2a2b2f] border border-white/[0.07] text-sm text-zinc-100 focus:outline-none focus:border-white/25"
-                      >
-                        <option value={2}>2</option>
-                        <option value={4}>4</option>
-                        <option value={8}>8</option>
-                        <option value={16}>16</option>
-                        <option value={32}>32</option>
-                        <option value={64}>64</option>
-                      </select>
+                        options={MAX_PEERS_OPTIONS}
+                        onChange={setHostMaxPlayers}
+                      />
                     </div>
                   </div>
 
-                  <label className="flex items-center justify-between py-2 cursor-pointer">
+                  <div
+                    onClick={() => setHostWhitelistOnly((v) => !v)}
+                    className="flex items-center justify-between pt-1 cursor-pointer"
+                  >
                     <span className="text-[13px] text-zinc-300">Whitelist only</span>
-                    <input
-                      type="checkbox"
+                    <CustomCheckbox
                       checked={hostWhitelistOnly}
-                      onChange={(e) => setHostWhitelistOnly(e.target.checked)}
-                      className="accent-zinc-200"
+                      onChange={setHostWhitelistOnly}
                     />
-                  </label>
+                  </div>
                 </div>
 
                 <button
                   type="submit"
                   disabled={busy}
-                  className="px-5 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[13px] font-medium disabled:opacity-50 transition-colors"
+                  className="h-8 px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] font-medium disabled:opacity-50 transition-colors"
                 >
                   {busy ? "Starting..." : "Create Room"}
                 </button>
@@ -841,30 +943,29 @@ export default function App() {
             )}
 
             {focus.kind === "join" && (
-              <form onSubmit={handleJoin} className="space-y-6">
+              <form onSubmit={handleJoin} className="space-y-5">
                 <div>
-                  <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                     Join a Room
                   </h1>
-                  <p className="text-[13px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
                     Paste a <span className="font-mono text-zinc-300">pb1:</span> invite code from the host.
                   </p>
                 </div>
 
-                <div className="space-y-4">
+                <div className="space-y-3">
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">Invite Code</label>
+                    <label className="block text-[11px] text-zinc-400 mb-1">Invite Code</label>
                     <textarea
-                      rows={4}
                       value={joinInvite}
                       onChange={(e) => setJoinInvite(e.target.value)}
                       placeholder="pb1:eyJ..."
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.07] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
+                      className="w-full h-[68px] px-3 py-2 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none focus:border-white/25"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">
+                    <label className="block text-[11px] text-zinc-400 mb-1">
                       Password (If Required)
                     </label>
                     <input
@@ -872,7 +973,7 @@ export default function App() {
                       value={joinPassword}
                       onChange={(e) => setJoinPassword(e.target.value)}
                       placeholder="Room password"
-                      className="w-full px-3.5 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.07] text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="w-full h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-[13px] text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                   </div>
                 </div>
@@ -880,7 +981,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="px-5 py-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[13px] font-medium disabled:opacity-50 transition-colors"
+                  className="h-8 px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] font-medium disabled:opacity-50 transition-colors"
                 >
                   {busy ? "Connecting..." : "Join Room"}
                 </button>
@@ -888,17 +989,17 @@ export default function App() {
             )}
 
             {focus.kind === "room" && network && (
-              <div className="space-y-7">
+              <div className="space-y-6">
                 <div>
                   <div className="flex items-center gap-2.5">
-                    <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                    <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                       {network.roomName}
                     </h1>
                     {network.lobbyInfo.locked && (
-                      <Lock className="w-4 h-4 text-zinc-400" />
+                      <RiLockLine className="w-4 h-4 text-zinc-400" />
                     )}
                   </div>
-                  <p className="text-[13px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
+                  <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
                     <span>{isHost ? "Hosting" : "Connected"}</span>
                     <span>•</span>
                     <span className="font-mono text-zinc-300">{network.virtualIp}</span>
@@ -914,13 +1015,13 @@ export default function App() {
                 </div>
 
                 {!network.isConnected && (
-                  <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-200">
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-[7px] bg-red-500/10 border border-red-500/20 text-xs text-red-200">
                     <span>
                       Disconnected: {network.disconnectReason ?? "Connection closed"}
                     </span>
                     <button
                       onClick={() => void runAction(api.leaveNetwork)}
-                      className="px-3 py-1 rounded bg-white/10 hover:bg-white/15"
+                      className="h-7 px-2.5 rounded bg-white/10 hover:bg-white/15"
                     >
                       Dismiss
                     </button>
@@ -928,13 +1029,13 @@ export default function App() {
                 )}
 
                 {state?.driver.nicMode === "userspace" && state.driver.nicNote && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.06] text-xs text-zinc-300">
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-[7px] bg-white/[0.04] border border-white/[0.07] text-xs text-zinc-300">
                     <span>{state.driver.nicNote}</span>
                     {!state.driver.wintunFound ? (
                       <button
                         disabled={downloadingWintun}
                         onClick={() => void handleDownloadWintun()}
-                        className="px-3 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium"
+                        className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 font-medium"
                       >
                         {downloadingWintun ? "Installing..." : "Install Wintun"}
                       </button>
@@ -942,7 +1043,7 @@ export default function App() {
                       !state.driver.isAdmin && (
                         <button
                           onClick={() => void handleRelaunchAdmin()}
-                          className="px-3 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium"
+                          className="h-7 px-2.5 rounded-[6px] bg-zinc-100 text-zinc-950 font-medium"
                         >
                           Restart as Admin
                         </button>
@@ -952,15 +1053,15 @@ export default function App() {
                 )}
 
                 {isHost && network.inviteTicket && (
-                  <div className="space-y-2">
-                    <div className="text-xs text-zinc-400">Invite Code</div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-zinc-400">Invite Code</div>
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.06] text-xs font-mono text-zinc-300 truncate">
+                      <code className="flex-1 h-8 px-3 flex items-center rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs font-mono text-zinc-300 truncate">
                         {network.inviteTicket}
                       </code>
                       <button
                         onClick={() => copyText("room-invite", network.inviteTicket!)}
-                        className="px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium shrink-0"
+                        className="h-8 px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium shrink-0"
                       >
                         {copiedKey === "room-invite" ? "Copied" : "Copy"}
                       </button>
@@ -968,14 +1069,14 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  <div className="text-xs text-zinc-400">Online Peers</div>
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-zinc-400">Online Peers</div>
                   <div className="divide-y divide-white/[0.06]">
                     {network.peers.map((peer) => (
                       <div
                         key={peer.peerId}
                         onClick={() => setFocus({ kind: "peer", peerId: peer.peerId })}
-                        className="py-2.5 flex items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.02] px-1 rounded transition-colors"
+                        className="py-2 flex items-center justify-between gap-4 cursor-pointer hover:bg-white/[0.03] px-1 rounded transition-colors"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
@@ -1000,19 +1101,19 @@ export default function App() {
             )}
 
             {focus.kind === "peer" && selectedPeer && network && (
-              <div className="space-y-6">
+              <div className="space-y-5">
                 <div>
-                  <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                     {selectedPeer.displayName}
                   </h1>
-                  <p className="text-[13px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
                     {selectedPeer.isHost ? "Room Host" : "Connected Peer"} •{" "}
                     {formatNatPath(selectedPeer.natPath)}
                   </p>
                 </div>
 
                 <div className="divide-y divide-white/[0.06] text-[13px]">
-                  <div className="py-3 flex items-center justify-between">
+                  <div className="py-2.5 flex items-center justify-between">
                     <span className="text-zinc-400">Virtual IP</span>
                     <button
                       onClick={() => copyText("peer-vip", selectedPeer.virtualIp)}
@@ -1020,14 +1121,14 @@ export default function App() {
                     >
                       <span>{selectedPeer.virtualIp}</span>
                       {copiedKey === "peer-vip" ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5 text-zinc-500" />
+                        <RiFileCopyLine className="w-3.5 h-3.5 text-zinc-500" />
                       )}
                     </button>
                   </div>
 
-                  <div className="py-3 flex items-center justify-between">
+                  <div className="py-2.5 flex items-center justify-between">
                     <span className="text-zinc-400">Peer ID</span>
                     <button
                       onClick={() => copyText("peer-pid", selectedPeer.peerId)}
@@ -1035,21 +1136,21 @@ export default function App() {
                     >
                       <span>{selectedPeer.peerId}</span>
                       {copiedKey === "peer-pid" ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <RiCheckLine className="w-3.5 h-3.5 text-emerald-400" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5 text-zinc-500" />
+                        <RiFileCopyLine className="w-3.5 h-3.5 text-zinc-500" />
                       )}
                     </button>
                   </div>
 
-                  <div className="py-3 flex items-center justify-between">
+                  <div className="py-2.5 flex items-center justify-between">
                     <span className="text-zinc-400">Latency</span>
                     <span className="font-mono text-zinc-200">
                       {selectedPeer.pingMs != null ? `${selectedPeer.pingMs} ms` : "—"}
                     </span>
                   </div>
 
-                  <div className="py-3 flex items-center justify-between">
+                  <div className="py-2.5 flex items-center justify-between">
                     <span className="text-zinc-400">Traffic</span>
                     <span className="font-mono text-zinc-300">
                       {formatBytes(selectedPeer.rxBytes)} down •{" "}
@@ -1059,15 +1160,15 @@ export default function App() {
                 </div>
 
                 {isHost && !selectedPeer.isHost && (
-                  <div className="flex items-center gap-2.5 pt-2">
+                  <div className="flex items-center gap-2 pt-1">
                     <button
                       onClick={() => {
                         void runAction(() => api.hostKickPeer(selectedPeer.peerId));
                         setFocus({ kind: "room" });
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-200"
+                      className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-200"
                     >
-                      <UserMinus className="w-3.5 h-3.5" />
+                      <RiUserUnfollowLine className="w-3.5 h-3.5" />
                       <span>Kick</span>
                     </button>
                     <button
@@ -1075,9 +1176,9 @@ export default function App() {
                         void runAction(() => api.hostBlockPeer(selectedPeer.peerId));
                         setFocus({ kind: "room" });
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/25 text-xs font-medium text-red-200"
+                      className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-[7px] bg-red-500/15 hover:bg-red-500/25 border border-red-500/25 text-xs font-medium text-red-200"
                     >
-                      <Ban className="w-3.5 h-3.5" />
+                      <RiForbidLine className="w-3.5 h-3.5" />
                       <span>Block</span>
                     </button>
                   </div>
@@ -1086,18 +1187,18 @@ export default function App() {
             )}
 
             {focus.kind === "controls" && isHost && network && (
-              <div className="space-y-7">
+              <div className="space-y-6">
                 <div>
-                  <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                     Room Controls
                   </h1>
-                  <p className="text-[13px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
                     Manage access, password, whitelist, and blocked peers live.
                   </p>
                 </div>
 
                 <div className="divide-y divide-white/[0.06] text-[13px]">
-                  <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100 font-medium">Password</div>
                       <div className="text-xs text-zinc-400">
@@ -1110,7 +1211,7 @@ export default function App() {
                         value={newRoomPassword}
                         onChange={(e) => setNewRoomPassword(e.target.value)}
                         placeholder="New password"
-                        className="px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        className="h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() => {
@@ -1122,14 +1223,14 @@ export default function App() {
                             return res;
                           });
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-medium"
+                        className="h-8 px-3 rounded-[7px] bg-zinc-100 text-zinc-950 text-xs font-medium"
                       >
                         Update
                       </button>
                       {network.lobbyInfo.hasPassword && (
                         <button
                           onClick={() => void runAction(() => api.hostSetPassword(null))}
-                          className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-zinc-300 text-xs"
+                          className="h-8 px-3 rounded-[7px] bg-white/[0.06] text-zinc-300 text-xs"
                         >
                           Clear
                         </button>
@@ -1137,7 +1238,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="py-3.5 flex items-center justify-between">
+                  <div className="py-3 flex items-center justify-between">
                     <div>
                       <div className="text-zinc-100 font-medium">Lock Room</div>
                       <div className="text-xs text-zinc-400">Stop new joins</div>
@@ -1146,51 +1247,54 @@ export default function App() {
                       onClick={() =>
                         void runAction(() => api.hostSetLocked(!network.lobbyInfo.locked))
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                      className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                     >
                       {network.lobbyInfo.locked ? (
                         <>
-                          <Lock className="w-3.5 h-3.5" />
+                          <RiLockLine className="w-3.5 h-3.5" />
                           <span>Locked</span>
                         </>
                       ) : (
                         <>
-                          <Unlock className="w-3.5 h-3.5" />
+                          <RiLockUnlockLine className="w-3.5 h-3.5" />
                           <span>Unlocked</span>
                         </>
                       )}
                     </button>
                   </div>
 
-                  <div className="py-3.5 flex items-center justify-between">
+                  <div
+                    onClick={() =>
+                      void runAction(() =>
+                        api.hostSetWhitelistOnly(!network.lobbyInfo.whitelistOnly),
+                      )
+                    }
+                    className="py-3 flex items-center justify-between cursor-pointer"
+                  >
                     <div>
                       <div className="text-zinc-100 font-medium">Whitelist Only</div>
                       <div className="text-xs text-zinc-400">
                         Restrict joins to listed Peer IDs
                       </div>
                     </div>
-                    <button
-                      onClick={() =>
-                        void runAction(() =>
-                          api.hostSetWhitelistOnly(!network.lobbyInfo.whitelistOnly),
-                        )
+                    <CustomCheckbox
+                      checked={network.lobbyInfo.whitelistOnly}
+                      onChange={(next) =>
+                        void runAction(() => api.hostSetWhitelistOnly(next))
                       }
-                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
-                    >
-                      {network.lobbyInfo.whitelistOnly ? "Enabled" : "Disabled"}
-                    </button>
+                    />
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  <div className="text-xs font-medium text-zinc-400">Whitelist</div>
+                <div className="space-y-2.5">
+                  <div className="text-[11px] font-medium text-zinc-400">Whitelist</div>
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={whitelistInput}
                       onChange={(e) => setWhitelistInput(e.target.value)}
                       placeholder="pb_..."
-                      className="flex-1 px-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                      className="flex-1 h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                     />
                     <button
                       onClick={() => {
@@ -1201,7 +1305,7 @@ export default function App() {
                           return res;
                         });
                       }}
-                      className="px-3.5 py-2 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
+                      className="h-8 px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
                     >
                       Add
                     </button>
@@ -1209,7 +1313,7 @@ export default function App() {
                   {network.whitelist.map((pid) => (
                     <div
                       key={pid}
-                      className="py-1.5 flex items-center justify-between text-xs"
+                      className="py-1 flex items-center justify-between text-xs"
                     >
                       <span className="font-mono text-zinc-300">{pid}</span>
                       <button
@@ -1223,14 +1327,14 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-zinc-400">Blocked</div>
+                  <div className="text-[11px] font-medium text-zinc-400">Blocked</div>
                   {network.blocklist.length === 0 ? (
                     <div className="text-xs text-zinc-500">No blocked peers.</div>
                   ) : (
                     network.blocklist.map((entry) => (
                       <div
                         key={entry.peerId}
-                        className="py-2 flex items-center justify-between text-xs"
+                        className="py-1.5 flex items-center justify-between text-xs"
                       >
                         <div>
                           <div className="text-zinc-200">{entry.displayName}</div>
@@ -1240,7 +1344,7 @@ export default function App() {
                           onClick={() =>
                             void runAction(() => api.hostUnblockPeer(entry.peerId))
                           }
-                          className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200"
+                          className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200"
                         >
                           Unblock
                         </button>
@@ -1252,18 +1356,18 @@ export default function App() {
             )}
 
             {focus.kind === "settings" && state && (
-              <div className="space-y-7">
+              <div className="space-y-6">
                 <div>
-                  <h1 className="text-[28px] font-semibold tracking-tight text-zinc-100">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-zinc-100">
                     Settings
                   </h1>
-                  <p className="text-[13px] text-zinc-400 mt-1">
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
                     Identity, Wintun virtual adapter driver, and NAT preferences.
                   </p>
                 </div>
 
                 <div className="divide-y divide-white/[0.06] text-[13px]">
-                  <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100 font-medium">Display Name</div>
                       <div className="text-xs text-zinc-400">Visible to peers</div>
@@ -1273,20 +1377,20 @@ export default function App() {
                         type="text"
                         value={displayNameDraft}
                         onChange={(e) => setDisplayNameDraft(e.target.value)}
-                        className="px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                        className="h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() =>
                           void runAction(() => api.updateDisplayName(displayNameDraft))
                         }
-                        className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-medium"
+                        className="h-8 px-3 rounded-[7px] bg-zinc-100 text-zinc-950 text-xs font-medium"
                       >
                         Save
                       </button>
                     </div>
                   </div>
 
-                  <div className="py-3.5 flex items-center justify-between gap-3">
+                  <div className="py-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100 font-medium">Peer ID</div>
                       <div className="text-xs font-mono text-zinc-400">
@@ -1295,39 +1399,39 @@ export default function App() {
                     </div>
                     <button
                       onClick={() => copyText("settings-pid", state.identity.peerId)}
-                      className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                      className="h-8 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                     >
                       {copiedKey === "settings-pid" ? "Copied" : "Copy"}
                     </button>
                   </div>
 
-                  <div className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-zinc-100 font-medium">Wintun Driver</div>
-                      <div className="text-xs font-mono text-zinc-400 truncate max-w-[260px]">
+                      <div className="text-xs font-mono text-zinc-400 truncate max-w-[240px]">
                         {state.driver.wintunPath ?? "Not installed"}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => void runAction(api.pickWintunDll)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
-                        <FolderOpen className="w-3.5 h-3.5" />
+                        <RiFolderOpenLine className="w-3.5 h-3.5" />
                         <span>Browse</span>
                       </button>
                       <button
                         disabled={downloadingWintun}
                         onClick={() => void handleDownloadWintun()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium disabled:opacity-50"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium disabled:opacity-50"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <RiDownloadLine className="w-3.5 h-3.5" />
                         <span>{downloadingWintun ? "Installing..." : "Install"}</span>
                       </button>
                     </div>
                   </div>
 
-                  <div className="py-3.5 flex items-center justify-between gap-3">
+                  <div className="py-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100 font-medium">Administrator Access</div>
                       <div className="text-xs text-zinc-400">
@@ -1337,26 +1441,38 @@ export default function App() {
                     {!state.driver.isAdmin && (
                       <button
                         onClick={() => void handleRelaunchAdmin()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-8 inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
-                        <Shield className="w-3.5 h-3.5" />
+                        <RiShieldLine className="w-3.5 h-3.5" />
                         <span>Restart as Admin</span>
                       </button>
                     )}
                   </div>
 
-                  <label className="py-3.5 flex items-center justify-between cursor-pointer">
+                  <div
+                    onClick={() => {
+                      const val = !upnpDraft;
+                      setUpnpDraft(val);
+                      void runAction(() =>
+                        api.updateSettings(
+                          stunDraft,
+                          val,
+                          Number(bindPortDraft) || 0,
+                          state.settings.wintunDllPath ?? null,
+                        ),
+                      );
+                    }}
+                    className="py-3 flex items-center justify-between cursor-pointer"
+                  >
                     <div>
                       <div className="text-zinc-100 font-medium">Auto UPnP Port Mapping</div>
                       <div className="text-xs text-zinc-400">
                         Forward UDP port on router automatically
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <CustomCheckbox
                       checked={upnpDraft}
-                      onChange={(e) => {
-                        const val = e.target.checked;
+                      onChange={(val) => {
                         setUpnpDraft(val);
                         void runAction(() =>
                           api.updateSettings(
@@ -1367,22 +1483,33 @@ export default function App() {
                           ),
                         );
                       }}
-                      className="accent-zinc-200"
                     />
-                  </label>
+                  </div>
 
-                  <label className="py-3.5 flex items-center justify-between cursor-pointer">
+                  <div
+                    onClick={() => {
+                      const val = !stunDraft;
+                      setStunDraft(val);
+                      void runAction(() =>
+                        api.updateSettings(
+                          val,
+                          upnpDraft,
+                          Number(bindPortDraft) || 0,
+                          state.settings.wintunDllPath ?? null,
+                        ),
+                      );
+                    }}
+                    className="py-3 flex items-center justify-between cursor-pointer"
+                  >
                     <div>
                       <div className="text-zinc-100 font-medium">STUN Public IP</div>
                       <div className="text-xs text-zinc-400">
                         Discover external UDP address
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <CustomCheckbox
                       checked={stunDraft}
-                      onChange={(e) => {
-                        const val = e.target.checked;
+                      onChange={(val) => {
                         setStunDraft(val);
                         void runAction(() =>
                           api.updateSettings(
@@ -1393,11 +1520,10 @@ export default function App() {
                           ),
                         );
                       }}
-                      className="accent-zinc-200"
                     />
-                  </label>
+                  </div>
 
-                  <div className="py-3.5 flex items-center justify-between gap-3">
+                  <div className="py-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="text-zinc-100 font-medium">UDP Host Port</div>
                       <div className="text-xs text-zinc-400">0 = Automatic</div>
@@ -1409,7 +1535,7 @@ export default function App() {
                         max={65535}
                         value={bindPortDraft}
                         onChange={(e) => setBindPortDraft(e.target.value)}
-                        className="w-24 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
+                        className="w-20 h-8 px-3 rounded-[7px] bg-[#1e1d22]/90 border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
                       />
                       <button
                         onClick={() =>
@@ -1422,7 +1548,7 @@ export default function App() {
                             ),
                           )
                         }
-                        className="px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-8 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
                       >
                         Apply
                       </button>
