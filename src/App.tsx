@@ -41,6 +41,7 @@ import {
   IconUnlock,
 } from "./icons";
 import type {
+  ActiveNetworkView,
   AppSettings,
   AppStateSnapshot,
   ConnectedPeerInfo,
@@ -125,6 +126,7 @@ export default function App() {
   const [state, setState] = useState<AppStateSnapshot | null>(null);
   const [nav, setNav] = useState<NavSection>("host");
   const [focus, setFocus] = useState<CanvasFocus>({ kind: "host" });
+  const [selectedLobbyId, setSelectedLobbyId] = useState<string | null>(null);
 
   const [showNavPane, setShowNavPane] = useState(true);
   const [showListPane, setShowListPane] = useState(true);
@@ -246,7 +248,9 @@ export default function App() {
     }
     void (async () => {
       const next = await runAction(() => api.joinLobby(inviteCode, null));
-      if (next?.network) {
+      const joined = next?.networks[next.networks.length - 1] ?? next?.network;
+      if (joined) {
+        setSelectedLobbyId(joined.lobbyInfo.lobbyId);
         openCanvas("active", { kind: "room" });
       }
     })();
@@ -266,9 +270,29 @@ export default function App() {
     };
   }, []);
 
-  const network = state?.network ?? null;
+  const networks = useMemo(
+    () => state?.networks ?? (state?.network ? [state.network] : []),
+    [state?.networks, state?.network],
+  );
+  const network = useMemo(() => {
+    if (networks.length === 0) return null;
+    if (selectedLobbyId) {
+      const matched = networks.find((n) => n.lobbyInfo.lobbyId === selectedLobbyId);
+      if (matched) return matched;
+    }
+    return networks[0];
+  }, [networks, selectedLobbyId]);
+  const liveGuestNetworks = useMemo(
+    () => networks.filter((n) => n.mode === "guest"),
+    [networks],
+  );
+  const liveByLobbyId = useMemo(() => {
+    const map = new Map<string, ActiveNetworkView>();
+    for (const n of networks) map.set(n.lobbyInfo.lobbyId, n);
+    return map;
+  }, [networks]);
   const isHost = network?.mode === "host";
-  const online = Boolean(network && network.isConnected);
+  const online = networks.some((n) => n.isConnected);
 
   useEffect(() => {
     if (
@@ -439,20 +463,27 @@ export default function App() {
     }
   };
 
-  const handleStopNetwork = async () => {
-    setStoppingRoom(true);
+  const handleStopNetwork = async (targetLobbyId?: string) => {
+    const lobbyId = targetLobbyId ?? network?.lobbyInfo.lobbyId;
+    if (!lobbyId) return;
+    const stoppingCurrent = lobbyId === network?.lobbyInfo.lobbyId;
+    if (stoppingCurrent) setStoppingRoom(true);
     setPendingKey("stop");
     setBusy(true);
     try {
       const [next] = await Promise.all([
-        api.leaveNetwork(),
+        api.leaveNetwork(lobbyId),
         new Promise((resolve) => window.setTimeout(resolve, 180)),
       ]);
       setState(next);
+      if (selectedLobbyId === lobbyId) {
+        const remaining = next.networks[0]?.lobbyInfo.lobbyId ?? null;
+        setSelectedLobbyId(remaining);
+      }
     } catch (e) {
       notify("error", typeof e === "string" ? e : String(e));
     } finally {
-      setStoppingRoom(false);
+      if (stoppingCurrent) setStoppingRoom(false);
       setBusy(false);
       setPendingKey(null);
     }
@@ -481,10 +512,12 @@ export default function App() {
         ),
       "host",
     );
-    if (next?.network) {
+    const created = next?.networks[next.networks.length - 1] ?? next?.network;
+    if (created) {
       setHostEditingLobbyId(null);
       setHostName("");
       setHostPassword("");
+      setSelectedLobbyId(created.lobbyInfo.lobbyId);
       openCanvas("active", { kind: "room" });
     }
   };
@@ -526,7 +559,9 @@ export default function App() {
       () => api.joinLobby(joinInvite.trim(), joinPassword.trim() ? joinPassword : null),
       "join",
     );
-    if (next?.network) {
+    const joined = next?.networks[next.networks.length - 1] ?? next?.network;
+    if (joined) {
+      setSelectedLobbyId(joined.lobbyInfo.lobbyId);
       openCanvas("active", { kind: "room" });
     }
   };
@@ -553,7 +588,8 @@ export default function App() {
   };
 
   const loadRecentRoom = (room: RecentRoom) => {
-    if (network?.lobbyInfo.lobbyId === room.lobbyId) {
+    if (liveByLobbyId.has(room.lobbyId)) {
+      setSelectedLobbyId(room.lobbyId);
       openCanvas("active", { kind: "room" });
       return;
     }
@@ -681,8 +717,8 @@ export default function App() {
         onToggleWhitelist={(peerId, whitelisted) =>
           void runAction(() =>
             whitelisted
-              ? api.hostRemoveWhitelist(peerId)
-              : api.hostAddWhitelist(peerId),
+              ? api.hostRemoveWhitelist(peerId, network?.lobbyInfo.lobbyId)
+              : api.hostAddWhitelist(peerId, network?.lobbyInfo.lobbyId),
           )
         }
         onKick={(peer) => setModalPrompt({ kind: "kick", peer })}
@@ -693,7 +729,7 @@ export default function App() {
       <RoomContextMenu
         menu={roomMenu}
         isActiveHost={Boolean(
-          roomMenu && isHost && network?.lobbyInfo.lobbyId === roomMenu.room.lobbyId,
+          roomMenu && liveByLobbyId.get(roomMenu.room.lobbyId)?.mode === "host",
         )}
         onStartHost={(room) => {
           void (async () => {
@@ -708,12 +744,17 @@ export default function App() {
                 ),
               "host",
             );
-            if (next?.network) {
+            const created = next?.networks[next.networks.length - 1] ?? next?.network;
+            if (created) {
+              setSelectedLobbyId(created.lobbyInfo.lobbyId);
               openCanvas("active", { kind: "room" });
             }
           })();
         }}
-        onStopHost={() => void handleStopNetwork()}
+        onStopHost={() => {
+          const id = roomMenu?.room.lobbyId;
+          if (id) void handleStopNetwork(id);
+        }}
         onEditOrOpen={loadRecentRoom}
         onToggleSave={(room) =>
           void runAction(() => api.setRoomSaved(room.lobbyId, !room.saved))
@@ -805,24 +846,34 @@ export default function App() {
           </div>
 
           <nav className="px-3 space-y-1">
-            {network && !isHost && (
-              <button
-                onClick={() => openCanvas("active", { kind: "room" })}
-                className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                  nav === "active" && showCanvasPane
-                    ? "bg-white/[0.13] text-white"
-                    : "text-zinc-300/90 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <IconPin className="w-[15px] h-[15px] shrink-0" />
-                  <span className="truncate">{network.roomName}</span>
-                </span>
-                <span className="text-[11px] text-zinc-400 font-mono">
-                  {network.peers.length}
-                </span>
-              </button>
-            )}
+            {liveGuestNetworks.map((gn) => {
+              const isSelected =
+                nav === "active" &&
+                showCanvasPane &&
+                network?.lobbyInfo.lobbyId === gn.lobbyInfo.lobbyId;
+              return (
+                <button
+                  key={gn.lobbyInfo.lobbyId}
+                  onClick={() => {
+                    setSelectedLobbyId(gn.lobbyInfo.lobbyId);
+                    openCanvas("active", { kind: "room" });
+                  }}
+                  className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                    isSelected
+                      ? "bg-white/[0.13] text-white"
+                      : "text-zinc-300/90 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <IconPin className="w-[15px] h-[15px] shrink-0" />
+                    <span className="truncate">{gn.roomName}</span>
+                  </span>
+                  <span className="text-[11px] text-zinc-400 font-mono">
+                    {gn.peers.length}
+                  </span>
+                </button>
+              );
+            })}
 
             <button
               onClick={openNewHostForm}
@@ -902,8 +953,14 @@ export default function App() {
             </button>
 
             {filteredHostedRooms.map((room) => {
-              const isLive = isHost && network?.lobbyInfo.lobbyId === room.lobbyId;
-              const isSelected = isLive && nav === "active" && showCanvasPane;
+              const liveNet = liveByLobbyId.get(room.lobbyId);
+              const isLive = liveNet?.mode === "host";
+              const isSelected = Boolean(
+                isLive &&
+                  network?.lobbyInfo.lobbyId === room.lobbyId &&
+                  nav === "active" &&
+                  showCanvasPane,
+              );
               return (
                 <button
                   key={room.lobbyId}
@@ -923,9 +980,9 @@ export default function App() {
                     />
                     <span className="truncate">{room.name}</span>
                   </span>
-                  {isLive ? (
+                  {isLive && liveNet ? (
                     <span className="text-[11px] font-mono text-emerald-400 shrink-0">
-                      {network.peers.length}
+                      {liveNet.peers.length}
                     </span>
                   ) : (
                     <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
@@ -964,7 +1021,13 @@ export default function App() {
                   online ? "bg-emerald-400" : "bg-zinc-500/70"
                 }`}
               />
-              <span>{online ? network?.virtualIp : "Offline"}</span>
+              <span>
+                {online
+                  ? networks.length > 1
+                    ? `${network?.virtualIp} (${networks.length})`
+                    : network?.virtualIp
+                  : "Offline"}
+              </span>
             </span>
           </div>
         </div>
@@ -1593,7 +1656,9 @@ export default function App() {
                         Disconnected: {network.disconnectReason ?? "Connection closed"}
                       </span>
                       <button
-                        onClick={() => void runAction(api.leaveNetwork)}
+                        onClick={() =>
+                          void runAction(() => api.leaveNetwork(network.lobbyInfo.lobbyId))
+                        }
                         className="h-7 px-2.5 rounded bg-[#5c2c33] hover:bg-[#6d353d] text-white shrink-0"
                       >
                         Dismiss
@@ -1835,6 +1900,7 @@ export default function App() {
                               async () => {
                                 const res = await api.hostSetPassword(
                                   newRoomPassword.trim() ? newRoomPassword : null,
+                                  network.lobbyInfo.lobbyId,
                                 );
                                 setNewRoomPassword("");
                                 return res;
@@ -1859,7 +1925,10 @@ export default function App() {
                           <button
                             disabled={busy}
                             onClick={() =>
-                              void runAction(() => api.hostSetPassword(null), "pwd-clear")
+                              void runAction(
+                                () => api.hostSetPassword(null, network.lobbyInfo.lobbyId),
+                                "pwd-clear",
+                              )
                             }
                             className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                           >
@@ -1879,7 +1948,11 @@ export default function App() {
                         disabled={busy}
                         onClick={() =>
                           void runAction(
-                            () => api.hostSetLocked(!network.lobbyInfo.locked),
+                            () =>
+                              api.hostSetLocked(
+                                !network.lobbyInfo.locked,
+                                network.lobbyInfo.lobbyId,
+                              ),
                             "lock-room",
                           )
                         }
@@ -1905,7 +1978,10 @@ export default function App() {
                     <div
                       onClick={() =>
                         void runAction(() =>
-                          api.hostSetWhitelistOnly(!network.lobbyInfo.whitelistOnly),
+                          api.hostSetWhitelistOnly(
+                            !network.lobbyInfo.whitelistOnly,
+                            network.lobbyInfo.lobbyId,
+                          ),
                         )
                       }
                       className="py-3 flex items-center justify-between cursor-pointer"
@@ -1919,7 +1995,9 @@ export default function App() {
                       <CustomCheckbox
                         checked={network.lobbyInfo.whitelistOnly}
                         onChange={(next) =>
-                          void runAction(() => api.hostSetWhitelistOnly(next))
+                          void runAction(() =>
+                            api.hostSetWhitelistOnly(next, network.lobbyInfo.lobbyId),
+                          )
                         }
                       />
                     </div>
@@ -1941,7 +2019,10 @@ export default function App() {
                           if (!whitelistInput.trim()) return;
                           void runAction(
                             async () => {
-                              const res = await api.hostAddWhitelist(whitelistInput.trim());
+                              const res = await api.hostAddWhitelist(
+                                whitelistInput.trim(),
+                                network.lobbyInfo.lobbyId,
+                              );
                               setWhitelistInput("");
                               return res;
                             },
@@ -1973,7 +2054,11 @@ export default function App() {
                         <button
                           disabled={busy}
                           onClick={() =>
-                            void runAction(() => api.hostRemoveWhitelist(pid), `wl-rm-${pid}`)
+                            void runAction(
+                              () =>
+                                api.hostRemoveWhitelist(pid, network.lobbyInfo.lobbyId),
+                              `wl-rm-${pid}`,
+                            )
                           }
                           className="text-zinc-500 hover:text-zinc-200 shrink-0 disabled:opacity-50"
                         >
@@ -2001,7 +2086,11 @@ export default function App() {
                             disabled={busy}
                             onClick={() =>
                               void runAction(
-                                () => api.hostUnblockPeer(entry.peerId),
+                                () =>
+                                  api.hostUnblockPeer(
+                                    entry.peerId,
+                                    network.lobbyInfo.lobbyId,
+                                  ),
                                 `unblock-${entry.peerId}`,
                               )
                             }
@@ -2628,7 +2717,7 @@ export default function App() {
                           type="text"
                           value={discordAppIdDraft}
                           onChange={(e) => setDiscordAppIdDraft(e.target.value)}
-                          placeholder="1578037348434837524 (default)"
+                          placeholder="Paste PeerBus Discord App ID"
                           className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
@@ -2727,7 +2816,9 @@ export default function App() {
               const next = await runAction(() =>
                 api.joinLobby(prompt.inviteCode, value || null),
               );
-              if (next?.network) {
+              const joined = next?.networks[next.networks.length - 1] ?? next?.network;
+              if (joined) {
+                setSelectedLobbyId(joined.lobbyInfo.lobbyId);
                 openCanvas("active", { kind: "room" });
               }
             })();
@@ -2735,8 +2826,16 @@ export default function App() {
           }
           void runAction(() =>
             prompt.kind === "block"
-              ? api.hostBlockPeer(prompt.peer.peerId, value || undefined)
-              : api.hostKickPeer(prompt.peer.peerId, value || undefined),
+              ? api.hostBlockPeer(
+                  prompt.peer.peerId,
+                  value || undefined,
+                  network?.lobbyInfo.lobbyId,
+                )
+              : api.hostKickPeer(
+                  prompt.peer.peerId,
+                  value || undefined,
+                  network?.lobbyInfo.lobbyId,
+                ),
           );
           setFocus({ kind: "room" });
         }}

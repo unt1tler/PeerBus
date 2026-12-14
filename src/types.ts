@@ -104,6 +104,7 @@ export interface AppStateSnapshot {
   settings: AppSettings;
   driver: DriverStatus;
   network?: ActiveNetworkView | null;
+  networks: ActiveNetworkView[];
   recentRooms: RecentRoom[];
   discordStatus: DiscordRpcStatus;
 }

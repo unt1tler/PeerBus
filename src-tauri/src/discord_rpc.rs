@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
-pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1578037348434837524";
-
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscordRpcStatus {
@@ -32,13 +30,8 @@ impl Default for DiscordRpcStatus {
 
 pub fn resolve_client_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let candidate = if trimmed.is_empty() {
-        DEFAULT_DISCORD_CLIENT_ID
-    } else {
-        trimmed
-    };
-    if !candidate.is_empty() && candidate.bytes().all(|b| b.is_ascii_digit()) {
-        Some(candidate.to_owned())
+    if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        Some(trimmed.to_owned())
     } else {
         None
     }
@@ -524,7 +517,12 @@ pub fn spawn_discord_rpc_worker(
                 pipe = None;
                 last_sent = None;
                 connected_app_id.clear();
-                set_status(false, "Invalid Discord Application ID.".into());
+                let msg = if current.app_id.trim().is_empty() {
+                    "Set your PeerBus Discord App ID in Settings.".into()
+                } else {
+                    "Invalid Discord Application ID.".into()
+                };
+                set_status(false, msg);
                 std::thread::sleep(Duration::from_millis(350));
                 continue;
             };
@@ -678,8 +676,9 @@ mod tests {
     }
 
     #[test]
-    fn discord_default_client_id_and_payload() {
-        assert_eq!(resolve_client_id("").as_deref(), Some(DEFAULT_DISCORD_CLIENT_ID));
+    fn discord_client_id_validation_and_payload() {
+        assert_eq!(resolve_client_id(""), None);
+        assert_eq!(resolve_client_id("   "), None);
         assert_eq!(resolve_client_id("  12345  ").as_deref(), Some("12345"));
         assert_eq!(resolve_client_id("invalid_abc"), None);
 

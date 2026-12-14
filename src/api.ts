@@ -36,31 +36,58 @@ export const api = {
   joinLobby: (inviteCode: string, password: string | null) =>
     invoke<AppStateSnapshot>("join_lobby", { inviteCode, password }),
 
-  leaveNetwork: () => invoke<AppStateSnapshot>("leave_network"),
+  leaveNetwork: (lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("leave_network", { lobbyId: lobbyId ?? null }),
 
-  hostSetPassword: (password: string | null) =>
-    invoke<AppStateSnapshot>("host_set_password", { password }),
+  hostSetPassword: (password: string | null, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_set_password", {
+      lobbyId: lobbyId ?? null,
+      password,
+    }),
 
-  hostSetLocked: (locked: boolean) =>
-    invoke<AppStateSnapshot>("host_set_locked", { locked }),
+  hostSetLocked: (locked: boolean, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_set_locked", {
+      lobbyId: lobbyId ?? null,
+      locked,
+    }),
 
-  hostSetWhitelistOnly: (enabled: boolean) =>
-    invoke<AppStateSnapshot>("host_set_whitelist_only", { enabled }),
+  hostSetWhitelistOnly: (enabled: boolean, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_set_whitelist_only", {
+      lobbyId: lobbyId ?? null,
+      enabled,
+    }),
 
-  hostAddWhitelist: (peerId: string) =>
-    invoke<AppStateSnapshot>("host_add_whitelist", { peerId }),
+  hostAddWhitelist: (peerId: string, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_add_whitelist", {
+      lobbyId: lobbyId ?? null,
+      peerId,
+    }),
 
-  hostRemoveWhitelist: (peerId: string) =>
-    invoke<AppStateSnapshot>("host_remove_whitelist", { peerId }),
+  hostRemoveWhitelist: (peerId: string, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_remove_whitelist", {
+      lobbyId: lobbyId ?? null,
+      peerId,
+    }),
 
-  hostKickPeer: (peerId: string, reason?: string) =>
-    invoke<AppStateSnapshot>("host_kick_peer", { peerId, reason }),
+  hostKickPeer: (peerId: string, reason?: string, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_kick_peer", {
+      lobbyId: lobbyId ?? null,
+      peerId,
+      reason,
+    }),
 
-  hostBlockPeer: (peerId: string, reason?: string) =>
-    invoke<AppStateSnapshot>("host_block_peer", { peerId, reason }),
+  hostBlockPeer: (peerId: string, reason?: string, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_block_peer", {
+      lobbyId: lobbyId ?? null,
+      peerId,
+      reason,
+    }),
 
-  hostUnblockPeer: (peerId: string) =>
-    invoke<AppStateSnapshot>("host_unblock_peer", { peerId }),
+  hostUnblockPeer: (peerId: string, lobbyId?: string | null) =>
+    invoke<AppStateSnapshot>("host_unblock_peer", {
+      lobbyId: lobbyId ?? null,
+      peerId,
+    }),
 
   saveHostedRoom: (
     lobbyId: string | null,

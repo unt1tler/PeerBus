@@ -10,8 +10,6 @@ use peerbus_proto::{
     identity::{sanitize_display_name, PeerId, PeerIdentity},
     lobby::LobbyVisibility,
 };
-#[cfg(windows)]
-use peerbus_proto::lobby::DEFAULT_SUBNET_MASK;
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -37,7 +35,7 @@ pub async fn update_display_name(
 #[tauri::command]
 pub async fn regenerate_identity(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
-    guard.stop_active().await;
+    guard.stop_all().await;
     let name = guard.identity.display_name.clone();
     guard.identity = PeerIdentity::generate(name);
     guard.save_config();
@@ -160,7 +158,7 @@ pub async fn download_wintun_driver(
 
 #[tauri::command]
 pub async fn relaunch_as_admin(state: State<'_, PeerBusState>) -> Result<(), String> {
-    state.0.lock().await.stop_active().await;
+    state.0.lock().await.stop_all().await;
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -189,6 +187,29 @@ pub async fn relaunch_as_admin(state: State<'_, PeerBusState>) -> Result<(), Str
     Ok(())
 }
 
+fn has_duplicate_hosted_name(
+    recent_rooms: &[RecentRoom],
+    sessions: &[ActiveSession],
+    clean_name: &str,
+    excluding_lobby_id: Option<&str>,
+) -> bool {
+    let dup_recent = recent_rooms.iter().any(|r| {
+        r.role == "host"
+            && excluding_lobby_id != Some(r.lobby_id.as_str())
+            && r.name.eq_ignore_ascii_case(clean_name)
+    });
+    if dup_recent {
+        return true;
+    }
+    sessions.iter().any(|s| match s {
+        ActiveSession::Host(rt) => {
+            excluding_lobby_id != Some(rt.lobby_id.as_str())
+                && rt.room_name.eq_ignore_ascii_case(clean_name)
+        }
+        ActiveSession::Guest(_) => false,
+    })
+}
+
 #[tauri::command]
 pub async fn host_lobby(
     name: String,
@@ -199,9 +220,8 @@ pub async fn host_lobby(
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
-    guard.stop_active().await;
 
-    let clean_name = {
+    let clean_name: String = {
         let t = name.trim();
         if t.is_empty() {
             format!("{}'s Room", guard.identity.display_name)
@@ -209,6 +229,33 @@ pub async fn host_lobby(
             t.chars().take(48).collect()
         }
     };
+
+    let provided_id = lobby_id
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    if let Some(ref id) = provided_id {
+        if guard
+            .sessions
+            .iter()
+            .any(|s| crate::state::InnerState::session_lobby_id(s) == id)
+        {
+            return Err(format!("Room \"{clean_name}\" is already live."));
+        }
+    }
+
+    if has_duplicate_hosted_name(
+        &guard.recent_rooms,
+        &guard.sessions,
+        &clean_name,
+        provided_id.as_deref(),
+    ) {
+        return Err(format!("A room named \"{clean_name}\" is already saved."));
+    }
+
+    let subnet_octet = guard.next_subnet_octet();
+    let adapter_name = guard.next_adapter_name();
+    let bind_port = guard.next_bind_port();
 
     let custom_dll = guard
         .settings
@@ -218,22 +265,20 @@ pub async fn host_lobby(
         .map(Path::new);
 
     let (tun, wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
-        Ipv4Addr::new(100, 88, 0, 1),
+        &adapter_name,
+        Ipv4Addr::new(100, subnet_octet, 0, 1),
         custom_dll,
         &guard.settings,
     );
 
-    let bind_addr: SocketAddr = format!("0.0.0.0:{}", guard.settings.bind_port)
+    let bind_addr: SocketAddr = format!("0.0.0.0:{bind_port}")
         .parse()
         .map_err(|e| format!("Invalid bind port: {e}"))?;
 
-    let resolved_lobby_id = lobby_id
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("pb-{}", uuid_short()));
+    let resolved_lobby_id = provided_id.unwrap_or_else(|| format!("pb-{}", uuid_short()));
 
     let cfg = HostConfig {
-        lobby_id: resolved_lobby_id,
+        lobby_id: resolved_lobby_id.clone(),
         name: clean_name.clone(),
         game: None,
         tags: Vec::new(),
@@ -241,6 +286,7 @@ pub async fn host_lobby(
         password: password.filter(|p| !p.trim().is_empty()),
         max_players: max_players.clamp(2, 64),
         bind_addr,
+        subnet_prefix: [100, subnet_octet],
         enable_stun: guard.settings.stun_enabled,
         enable_upnp: guard.settings.upnp_enabled,
     };
@@ -261,13 +307,14 @@ pub async fn host_lobby(
         let _ = handle.set_whitelist_only(true).await;
     }
 
+    let actual_port = handle.local_addr().port();
     let info = handle.lobby_info().await.ok();
     let invite_ticket = handle.invite_ticket().await.ok();
     if let Some(info) = info {
         guard.upsert_recent(
             RecentRoom {
                 lobby_id: info.lobby_id,
-                name: clean_name,
+                name: clean_name.clone(),
                 role: "host".into(),
                 invite_ticket,
                 last_used_at: 0,
@@ -279,14 +326,19 @@ pub async fn host_lobby(
         );
     }
 
-    guard.session = ActiveSession::Host(HostRuntime {
+    guard.sessions.push(ActiveSession::Host(HostRuntime {
+        lobby_id: resolved_lobby_id,
+        room_name: clean_name,
+        subnet_octet,
+        adapter_name,
+        bind_port: actual_port,
         handle,
         #[cfg(windows)]
         nic: wintun_nic,
         _fallback_nic: fallback_nic,
         nic_mode,
         nic_note,
-    });
+    }));
 
     Ok(guard.snapshot().await)
 }
@@ -300,7 +352,17 @@ pub async fn join_lobby(
     let ticket = decode_invite_code(&invite_code)?;
     let stored_invite = ticket.encode().ok().unwrap_or_else(|| invite_code.trim().to_owned());
     let mut guard = state.0.lock().await;
-    guard.stop_active().await;
+
+    if guard
+        .sessions
+        .iter()
+        .any(|s| crate::state::InnerState::session_lobby_id(s) == ticket.lobby_id)
+    {
+        return Err("Already connected to this room.".into());
+    }
+
+    let subnet_octet = guard.next_subnet_octet();
+    let adapter_name = guard.next_adapter_name();
 
     let custom_dll = guard
         .settings
@@ -311,7 +373,8 @@ pub async fn join_lobby(
 
     #[allow(unused_mut)]
     let (tun, mut wintun_nic, fallback_nic, nic_mode, nic_note) = open_nic(
-        Ipv4Addr::new(100, 88, 0, 254),
+        &adapter_name,
+        Ipv4Addr::new(100, subnet_octet, 0, 254),
         custom_dll,
         &guard.settings,
     );
@@ -334,7 +397,7 @@ pub async fn join_lobby(
 
     #[cfg(windows)]
     if let Some(ref mut nic) = wintun_nic {
-        let _ = nic.set_virtual_ip(handle.assigned_ip(), DEFAULT_SUBNET_MASK);
+        let _ = nic.set_virtual_ip(handle.assigned_ip(), handle.subnet_mask());
     }
 
     let room_name = if ticket.lobby_name.trim().is_empty() {
@@ -357,7 +420,9 @@ pub async fn join_lobby(
         true,
     );
 
-    guard.session = ActiveSession::Guest(GuestRuntime {
+    guard.sessions.push(ActiveSession::Guest(GuestRuntime {
+        lobby_id: ticket.lobby_id.clone(),
+        adapter_name,
         handle,
         #[cfg(windows)]
         nic: wintun_nic,
@@ -366,27 +431,36 @@ pub async fn join_lobby(
         nic_note,
         room_name,
         invite_ticket: Some(ticket),
-    });
+    }));
 
     Ok(guard.snapshot().await)
 }
 
 #[tauri::command]
-pub async fn leave_network(state: State<'_, PeerBusState>) -> Result<AppStateSnapshot, String> {
+pub async fn leave_network(
+    lobby_id: Option<String>,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
-    guard.stop_active().await;
+    match lobby_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            guard.stop_session(id).await;
+        }
+        None => {
+            guard.stop_all().await;
+        }
+    }
     Ok(guard.snapshot().await)
 }
 
 #[tauri::command]
 pub async fn host_set_password(
+    lobby_id: Option<String>,
     password: Option<String>,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .set_password(password)
         .await
@@ -396,26 +470,24 @@ pub async fn host_set_password(
 
 #[tauri::command]
 pub async fn host_set_locked(
+    lobby_id: Option<String>,
     locked: bool,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle.set_locked(locked).await.map_err(|e| e.to_string())?;
     Ok(guard.snapshot().await)
 }
 
 #[tauri::command]
 pub async fn host_set_whitelist_only(
+    lobby_id: Option<String>,
     enabled: bool,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .set_whitelist_only(enabled)
         .await
@@ -425,6 +497,7 @@ pub async fn host_set_whitelist_only(
 
 #[tauri::command]
 pub async fn host_add_whitelist(
+    lobby_id: Option<String>,
     peer_id: String,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
@@ -433,9 +506,7 @@ pub async fn host_add_whitelist(
         return Err("Invalid Peer ID (expected pb_...).".into());
     }
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .add_whitelist(pid)
         .await
@@ -445,13 +516,12 @@ pub async fn host_add_whitelist(
 
 #[tauri::command]
 pub async fn host_remove_whitelist(
+    lobby_id: Option<String>,
     peer_id: String,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .remove_whitelist(PeerId(peer_id))
         .await
@@ -461,14 +531,13 @@ pub async fn host_remove_whitelist(
 
 #[tauri::command]
 pub async fn host_kick_peer(
+    lobby_id: Option<String>,
     peer_id: String,
     reason: Option<String>,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .kick_peer(PeerId(peer_id), reason.unwrap_or_else(|| "Kicked by host".into()))
         .await
@@ -478,14 +547,13 @@ pub async fn host_kick_peer(
 
 #[tauri::command]
 pub async fn host_block_peer(
+    lobby_id: Option<String>,
     peer_id: String,
     reason: Option<String>,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .block_peer(
             PeerId(peer_id),
@@ -498,13 +566,12 @@ pub async fn host_block_peer(
 
 #[tauri::command]
 pub async fn host_unblock_peer(
+    lobby_id: Option<String>,
     peer_id: String,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let guard = state.0.lock().await;
-    let ActiveSession::Host(ref rt) = guard.session else {
-        return Err("Not currently hosting a room.".into());
-    };
+    let rt = guard.find_host(lobby_id.as_deref())?;
     rt.handle
         .unblock_peer(PeerId(peer_id))
         .await
@@ -531,33 +598,31 @@ pub async fn save_hosted_room(
     };
     let clean_players = max_players.clamp(2, 64);
 
-    let existing_by_id = lobby_id
+    let provided_id = lobby_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    if has_duplicate_hosted_name(
+        &guard.recent_rooms,
+        &guard.sessions,
+        &clean_name,
+        provided_id.as_deref(),
+    ) {
+        return Err(format!("A room named \"{clean_name}\" is already saved."));
+    }
+
+    let existing_by_id = provided_id
+        .as_deref()
         .and_then(|id| guard.recent_rooms.iter().find(|r| r.lobby_id == id).cloned());
 
-    let existing_by_name = if existing_by_id.is_none() {
-        guard
-            .recent_rooms
-            .iter()
-            .find(|r| r.role == "host" && r.saved && r.name.eq_ignore_ascii_case(&clean_name))
-            .cloned()
-    } else {
-        None
-    };
-
-    let matched = existing_by_id.or(existing_by_name);
-    let target_id = matched
+    let target_id = existing_by_id
         .as_ref()
         .map(|r| r.lobby_id.clone())
-        .or_else(|| {
-            lobby_id
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        })
+        .or(provided_id)
         .unwrap_or_else(|| format!("pb-{}", uuid_short()));
-    let invite_ticket = matched.and_then(|r| r.invite_ticket);
+    let invite_ticket = existing_by_id.and_then(|r| r.invite_ticket);
 
     guard.upsert_recent(
         RecentRoom {
@@ -596,18 +661,7 @@ pub async fn remove_recent_room(
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
-    let is_active_host = match &guard.session {
-        ActiveSession::Host(rt) => rt
-            .handle
-            .lobby_info()
-            .await
-            .map(|info| info.lobby_id == lobby_id)
-            .unwrap_or(false),
-        _ => false,
-    };
-    if is_active_host {
-        guard.stop_active().await;
-    }
+    guard.stop_session(&lobby_id).await;
     guard.recent_rooms.retain(|r| r.lobby_id != lobby_id);
     guard.save_config();
     Ok(guard.snapshot().await)
@@ -623,6 +677,7 @@ pub async fn clear_recent_rooms(state: State<'_, PeerBusState>) -> Result<AppSta
 
 #[cfg(windows)]
 fn open_nic(
+    adapter_name: &str,
     initial_ip: Ipv4Addr,
     custom_dll: Option<&Path>,
     settings: &AppSettings,
@@ -646,7 +701,7 @@ fn open_nic(
                 );
             }
             let cfg = WintunNicConfig {
-                adapter_name: settings.adapter_name.clone(),
+                adapter_name: adapter_name.to_owned(),
                 dll_path: Some(path),
                 virtual_ip: initial_ip,
                 metric: settings.interface_metric.clamp(1, 999),
@@ -682,6 +737,7 @@ fn open_nic(
 
 #[cfg(not(windows))]
 fn open_nic(
+    _adapter_name: &str,
     _initial_ip: Ipv4Addr,
     _custom_dll: Option<&Path>,
     _settings: &AppSettings,
@@ -707,4 +763,39 @@ fn uuid_short() -> String {
         .unwrap_or_default()
         .as_nanos();
     format!("{:x}", nanos & 0xFFFF_FFFF)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_duplicate_hosted_name;
+    use crate::state::RecentRoom;
+
+    #[test]
+    fn duplicate_hosted_name_detects_case_insensitive_conflicts() {
+        let rooms = vec![RecentRoom {
+            lobby_id: "pb-1".into(),
+            name: "Squad Room".into(),
+            role: "host".into(),
+            invite_ticket: None,
+            last_used_at: 1,
+            saved: true,
+            max_players: Some(8),
+            whitelist_only: Some(false),
+        }];
+
+        assert!(has_duplicate_hosted_name(&rooms, &[], "squad room", None));
+        assert!(has_duplicate_hosted_name(
+            &rooms,
+            &[],
+            "Squad Room",
+            Some("pb-2")
+        ));
+        assert!(!has_duplicate_hosted_name(
+            &rooms,
+            &[],
+            "Squad Room",
+            Some("pb-1")
+        ));
+        assert!(!has_duplicate_hosted_name(&rooms, &[], "Other Room", None));
+    }
 }

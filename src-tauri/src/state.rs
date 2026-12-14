@@ -188,11 +188,17 @@ pub struct AppStateSnapshot {
     pub settings: AppSettings,
     pub driver: DriverStatus,
     pub network: Option<ActiveNetworkView>,
+    pub networks: Vec<ActiveNetworkView>,
     pub recent_rooms: Vec<RecentRoom>,
     pub discord_status: DiscordRpcStatus,
 }
 
 pub struct HostRuntime {
+    pub lobby_id: String,
+    pub room_name: String,
+    pub subnet_octet: u8,
+    pub adapter_name: String,
+    pub bind_port: u16,
     pub handle: HostHandle,
     #[cfg(windows)]
     pub nic: Option<WintunNic>,
@@ -202,6 +208,8 @@ pub struct HostRuntime {
 }
 
 pub struct GuestRuntime {
+    pub lobby_id: String,
+    pub adapter_name: String,
     pub handle: GuestHandle,
     #[cfg(windows)]
     pub nic: Option<WintunNic>,
@@ -213,7 +221,6 @@ pub struct GuestRuntime {
 }
 
 pub enum ActiveSession {
-    None,
     Host(HostRuntime),
     Guest(GuestRuntime),
 }
@@ -223,7 +230,7 @@ pub struct InnerState {
     pub identity: PeerIdentity,
     pub settings: AppSettings,
     pub recent_rooms: Vec<RecentRoom>,
-    pub session: ActiveSession,
+    pub sessions: Vec<ActiveSession>,
     pub discord_tx: watch::Sender<DiscordPresenceState>,
     pub discord_status: Arc<StdMutex<DiscordRpcStatus>>,
 }
@@ -265,7 +272,7 @@ impl PeerBusState {
             identity,
             settings,
             recent_rooms,
-            session: ActiveSession::None,
+            sessions: Vec::new(),
             discord_tx,
             discord_status,
         };
@@ -305,10 +312,105 @@ impl InnerState {
         self.save_config();
     }
 
-    pub async fn stop_active(&mut self) {
-        let prev = std::mem::replace(&mut self.session, ActiveSession::None);
-        match prev {
-            ActiveSession::None => {}
+    pub fn session_lobby_id(session: &ActiveSession) -> &str {
+        match session {
+            ActiveSession::Host(rt) => &rt.lobby_id,
+            ActiveSession::Guest(rt) => &rt.lobby_id,
+        }
+    }
+
+    fn session_subnet_octet(session: &ActiveSession) -> u8 {
+        match session {
+            ActiveSession::Host(rt) => rt.subnet_octet,
+            ActiveSession::Guest(rt) => rt.handle.assigned_ip().octets()[1],
+        }
+    }
+
+    fn session_adapter_name(session: &ActiveSession) -> &str {
+        match session {
+            ActiveSession::Host(rt) => &rt.adapter_name,
+            ActiveSession::Guest(rt) => &rt.adapter_name,
+        }
+    }
+
+    pub fn next_subnet_octet(&self) -> u8 {
+        for oct in (88u8..=127).chain(64u8..=87) {
+            if !self
+                .sessions
+                .iter()
+                .any(|s| Self::session_subnet_octet(s) == oct)
+            {
+                return oct;
+            }
+        }
+        88
+    }
+
+    pub fn next_adapter_name(&self) -> String {
+        let base = if self.settings.adapter_name.trim().is_empty() {
+            "PeerBus"
+        } else {
+            self.settings.adapter_name.trim()
+        };
+        if !self
+            .sessions
+            .iter()
+            .any(|s| Self::session_adapter_name(s) == base)
+        {
+            return base.to_owned();
+        }
+        for idx in 2..=64 {
+            let candidate = format!("{base} {idx}");
+            if !self
+                .sessions
+                .iter()
+                .any(|s| Self::session_adapter_name(s) == candidate)
+            {
+                return candidate;
+            }
+        }
+        format!("{base} Live")
+    }
+
+    pub fn next_bind_port(&self) -> u16 {
+        let port = self.settings.bind_port;
+        if port == 0 {
+            return 0;
+        }
+        let in_use = self.sessions.iter().any(|s| match s {
+            ActiveSession::Host(rt) => rt.bind_port == port,
+            ActiveSession::Guest(_) => false,
+        });
+        if in_use {
+            0
+        } else {
+            port
+        }
+    }
+
+    pub fn find_host(&self, lobby_id: Option<&str>) -> Result<&HostRuntime, String> {
+        match lobby_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => self
+                .sessions
+                .iter()
+                .find_map(|s| match s {
+                    ActiveSession::Host(rt) if rt.lobby_id == id => Some(rt),
+                    _ => None,
+                })
+                .ok_or_else(|| "Hosted room is not active.".into()),
+            None => self
+                .sessions
+                .iter()
+                .find_map(|s| match s {
+                    ActiveSession::Host(rt) => Some(rt),
+                    _ => None,
+                })
+                .ok_or_else(|| "Not currently hosting a room.".into()),
+        }
+    }
+
+    async fn shutdown_one(session: ActiveSession) {
+        match session {
             ActiveSession::Host(rt) => {
                 rt.handle.shutdown().await;
                 #[cfg(windows)]
@@ -323,6 +425,29 @@ impl InnerState {
                     nic.shutdown().await;
                 }
             }
+        }
+    }
+
+    pub async fn stop_session(&mut self, lobby_id: &str) -> bool {
+        let Some(pos) = self
+            .sessions
+            .iter()
+            .position(|s| Self::session_lobby_id(s) == lobby_id)
+        else {
+            return false;
+        };
+        let removed = self.sessions.remove(pos);
+        Self::shutdown_one(removed).await;
+        if self.sessions.is_empty() {
+            self.publish_discord(None, None);
+        }
+        true
+    }
+
+    pub async fn stop_all(&mut self) {
+        let drained: Vec<ActiveSession> = self.sessions.drain(..).collect();
+        for session in drained {
+            Self::shutdown_one(session).await;
         }
         self.publish_discord(None, None);
     }
@@ -357,87 +482,122 @@ impl InnerState {
         let located_dll = locate_wintun(custom_dll);
         let is_admin = is_elevated();
 
-        let (nic_mode, nic_note, network, join_secret) = match &self.session {
-            ActiveSession::None => (NicMode::None, None, None, None),
-            ActiveSession::Host(rt) => {
-                let lobby_info = rt.handle.lobby_info().await.ok();
-                let peers = rt.handle.connected_peers().await.unwrap_or_default();
-                let whitelist = rt
-                    .handle
-                    .whitelist()
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| p.0)
-                    .collect();
-                let blocklist = rt.handle.blocklist().await.unwrap_or_default();
-                let invite_ticket = rt.handle.invite_ticket().await.ok();
-                let discord_secret = invite_ticket
-                    .as_deref()
-                    .and_then(|raw| InviteTicket::decode(raw).ok())
-                    .and_then(|t| encode_discord_join_secret(&t));
-                let endpoints = rt
-                    .handle
-                    .endpoints()
-                    .into_iter()
-                    .map(|a| a.to_string())
-                    .collect();
-                let network = lobby_info.map(|info| ActiveNetworkView {
-                    mode: "host".into(),
-                    is_connected: true,
-                    room_name: if info.name.is_empty() {
-                        info.lobby_id.clone()
-                    } else {
+        let mut networks = Vec::with_capacity(self.sessions.len());
+        let mut nic_mode = NicMode::None;
+        let mut nic_note: Option<String> = None;
+        let mut discord_target: Option<(ActiveNetworkView, Option<String>)> = None;
+
+        for session in &self.sessions {
+            match session {
+                ActiveSession::Host(rt) => {
+                    if rt.nic_mode == NicMode::Wintun {
+                        nic_mode = NicMode::Wintun;
+                    } else if nic_mode == NicMode::None {
+                        nic_mode = rt.nic_mode;
+                    }
+                    if nic_note.is_none() {
+                        nic_note = rt.nic_note.clone();
+                    }
+                    let lobby_info = rt.handle.lobby_info().await.ok();
+                    let peers = rt.handle.connected_peers().await.unwrap_or_default();
+                    let whitelist = rt
+                        .handle
+                        .whitelist()
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|p| p.0)
+                        .collect();
+                    let blocklist = rt.handle.blocklist().await.unwrap_or_default();
+                    let invite_ticket = rt.handle.invite_ticket().await.ok();
+                    let discord_secret = invite_ticket
+                        .as_deref()
+                        .and_then(|raw| InviteTicket::decode(raw).ok())
+                        .and_then(|t| encode_discord_join_secret(&t));
+                    let endpoints = rt
+                        .handle
+                        .endpoints()
+                        .into_iter()
+                        .map(|a| a.to_string())
+                        .collect();
+                    if let Some(info) = lobby_info {
+                        let view = ActiveNetworkView {
+                            mode: "host".into(),
+                            is_connected: true,
+                            room_name: if info.name.is_empty() {
+                                info.lobby_id.clone()
+                            } else {
+                                info.name.clone()
+                            },
+                            virtual_ip: rt.handle.virtual_ip(),
+                            host_ip: rt.handle.virtual_ip(),
+                            invite_ticket,
+                            endpoints,
+                            lobby_info: info,
+                            peers,
+                            whitelist,
+                            blocklist,
+                            ping_ms: Some(0),
+                            disconnect_reason: None,
+                        };
+                        if discord_target.is_none() {
+                            discord_target = Some((view.clone(), discord_secret));
+                        }
+                        networks.push(view);
+                    }
+                }
+                ActiveSession::Guest(rt) => {
+                    if rt.nic_mode == NicMode::Wintun {
+                        nic_mode = NicMode::Wintun;
+                    } else if nic_mode == NicMode::None {
+                        nic_mode = rt.nic_mode;
+                    }
+                    if nic_note.is_none() {
+                        nic_note = rt.nic_note.clone();
+                    }
+                    let info = rt.handle.lobby_info();
+                    let room_name = if !info.name.is_empty() {
                         info.name.clone()
-                    },
-                    virtual_ip: rt.handle.virtual_ip(),
-                    host_ip: rt.handle.virtual_ip(),
-                    invite_ticket,
-                    endpoints,
-                    lobby_info: info,
-                    peers,
-                    whitelist,
-                    blocklist,
-                    ping_ms: Some(0),
-                    disconnect_reason: None,
-                });
-                (rt.nic_mode, rt.nic_note.clone(), network, discord_secret)
+                    } else if !rt.room_name.is_empty() {
+                        rt.room_name.clone()
+                    } else {
+                        info.lobby_id.clone()
+                    };
+                    let discord_secret = rt.invite_ticket.as_ref().and_then(|t| {
+                        let mut live_ticket = t.clone();
+                        live_ticket.has_password = info.has_password;
+                        encode_discord_join_secret(&live_ticket)
+                    });
+                    let view = ActiveNetworkView {
+                        mode: "guest".into(),
+                        is_connected: rt.handle.is_connected(),
+                        room_name,
+                        virtual_ip: rt.handle.assigned_ip(),
+                        host_ip: rt.handle.host_ip(),
+                        invite_ticket: None,
+                        endpoints: Vec::new(),
+                        lobby_info: info,
+                        peers: rt.handle.peers(),
+                        whitelist: Vec::new(),
+                        blocklist: Vec::new(),
+                        ping_ms: rt.handle.ping_ms(),
+                        disconnect_reason: rt.handle.disconnect_reason(),
+                    };
+                    if view.is_connected && discord_target.is_none() {
+                        discord_target = Some((view.clone(), discord_secret));
+                    }
+                    networks.push(view);
+                }
             }
-            ActiveSession::Guest(rt) => {
-                let info = rt.handle.lobby_info();
-                let room_name = if !info.name.is_empty() {
-                    info.name.clone()
-                } else if !rt.room_name.is_empty() {
-                    rt.room_name.clone()
-                } else {
-                    info.lobby_id.clone()
-                };
-                let discord_secret = rt.invite_ticket.as_ref().and_then(|t| {
-                    let mut live_ticket = t.clone();
-                    live_ticket.has_password = info.has_password;
-                    encode_discord_join_secret(&live_ticket)
-                });
-                let network = ActiveNetworkView {
-                    mode: "guest".into(),
-                    is_connected: rt.handle.is_connected(),
-                    room_name,
-                    virtual_ip: rt.handle.assigned_ip(),
-                    host_ip: rt.handle.host_ip(),
-                    invite_ticket: None,
-                    endpoints: Vec::new(),
-                    lobby_info: info,
-                    peers: rt.handle.peers(),
-                    whitelist: Vec::new(),
-                    blocklist: Vec::new(),
-                    ping_ms: rt.handle.ping_ms(),
-                    disconnect_reason: rt.handle.disconnect_reason(),
-                };
-                (rt.nic_mode, rt.nic_note.clone(), Some(network), discord_secret)
-            }
-        };
+        }
 
-        self.publish_discord(network.as_ref(), join_secret);
+        if let Some((ref net, secret)) = discord_target {
+            self.publish_discord(Some(net), secret);
+        } else {
+            self.publish_discord(None, None);
+        }
 
+        let network = networks.first().cloned();
         let discord_status = self
             .discord_status
             .lock()
@@ -458,6 +618,7 @@ impl InnerState {
                 nic_note,
             },
             network,
+            networks,
             recent_rooms: self.recent_rooms.clone(),
             discord_status,
         }

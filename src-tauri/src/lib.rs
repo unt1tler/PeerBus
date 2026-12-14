@@ -29,7 +29,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     let state = handle.state::<PeerBusState>();
                     let mut guard = state.0.lock().await;
-                    guard.stop_active().await;
+                    guard.stop_all().await;
                     let _ = guard.discord_tx.send(Default::default());
                     drop(guard);
                     handle.exit(0);
