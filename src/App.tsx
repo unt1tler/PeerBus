@@ -647,7 +647,7 @@ export default function App() {
     focus.kind === "settings" ? focus.tab : "identity";
 
   return (
-    <div className="relative h-screen w-screen flex overflow-hidden bg-[#1f2024]/30 text-zinc-100 select-none font-normal">
+    <div className="relative h-screen w-screen flex overflow-hidden bg-[#222328]/45 text-zinc-100 select-none font-normal">
       <TopPillToast
         toast={toast}
         durationMs={state?.settings.toastDurationMs ?? 3500}

@@ -66,6 +66,9 @@ pub fn run() {
 
 #[cfg(target_os = "windows")]
 pub fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow, style: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static USING_SWCA_BLUR: AtomicBool = AtomicBool::new(false);
+
     if let Ok(hwnd) = window.hwnd() {
         use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
         use windows_sys::Win32::UI::Controls::MARGINS;
@@ -89,7 +92,11 @@ pub fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow, style: &str)
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
-        let _ = window_vibrancy::clear_blur(window);
+
+        if style != "blur" && USING_SWCA_BLUR.swap(false, Ordering::Relaxed) {
+            let _ = window_vibrancy::clear_blur(window);
+        }
+
         unsafe {
             let _ = DwmSetWindowAttribute(
                 hwnd.0,
@@ -111,7 +118,9 @@ pub fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow, style: &str)
                     &DWMSBT_NONE as *const _ as _,
                     std::mem::size_of::<u32>() as u32,
                 );
-                let _ = window_vibrancy::apply_blur(window, Some((28, 29, 34, 130)));
+                if window_vibrancy::apply_blur(window, Some((28, 29, 34, 130))).is_ok() {
+                    USING_SWCA_BLUR.store(true, Ordering::Relaxed);
+                }
             } else {
                 let backdrop = if style == "mica" {
                     DWMSBT_MAINWINDOW
@@ -128,7 +137,7 @@ pub fn apply_native_frosted_backdrop(window: &tauri::WebviewWindow, style: &str)
                     if style == "mica" {
                         let _ = window_vibrancy::apply_mica(window, Some(true));
                     } else {
-                        let _ = window_vibrancy::apply_acrylic(window, Some((32, 33, 38, 120)));
+                        let _ = window_vibrancy::apply_acrylic(window, Some((36, 37, 42, 110)));
                     }
                 }
             }
