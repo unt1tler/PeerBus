@@ -651,6 +651,29 @@ pub async fn set_room_saved(
     if let Some(room) = guard.recent_rooms.iter_mut().find(|r| r.lobby_id == lobby_id) {
         room.saved = saved;
         guard.save_config();
+    } else if saved {
+        let active_guest = guard.sessions.iter().find_map(|s| match s {
+            ActiveSession::Guest(rt) if rt.lobby_id == lobby_id => Some((
+                rt.room_name.clone(),
+                rt.invite_ticket.as_ref().and_then(|t| t.encode().ok()),
+            )),
+            _ => None,
+        });
+        if let Some((room_name, invite_ticket)) = active_guest {
+            guard.upsert_recent(
+                RecentRoom {
+                    lobby_id,
+                    name: room_name,
+                    role: "guest".into(),
+                    invite_ticket,
+                    last_used_at: 0,
+                    saved: true,
+                    max_players: None,
+                    whitelist_only: None,
+                },
+                false,
+            );
+        }
     }
     Ok(guard.snapshot().await)
 }

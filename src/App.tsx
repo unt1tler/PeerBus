@@ -172,18 +172,25 @@ export default function App() {
   const [downloadingWintun, setDownloadingWintun] = useState(false);
   const initializedDrafts = useRef(false);
   const toastCounter = useRef(1);
+  const stateRef = useRef<AppStateSnapshot | null>(null);
+  stateRef.current = state;
 
   const dismissToast = useCallback(() => setToast(null), []);
 
   const notify = useCallback(
     (kind: "error" | "info", message: string, force = false) => {
-      if (kind === "error" && state && !state.settings.toastEnabled && !force) {
+      if (
+        kind === "error" &&
+        stateRef.current &&
+        !stateRef.current.settings.toastEnabled &&
+        !force
+      ) {
         return;
       }
       toastCounter.current += 1;
       setToast({ id: toastCounter.current, kind, message });
     },
-    [state],
+    [],
   );
 
   const refresh = useCallback(async () => {
@@ -586,6 +593,7 @@ export default function App() {
     if (room.role === "host") {
       setHostEditingLobbyId(room.lobbyId);
       setHostName(room.name);
+      setHostPassword("");
       if (room.maxPlayers) setHostMaxPlayers(room.maxPlayers);
       if (room.whitelistOnly != null) setHostWhitelistOnly(room.whitelistOnly);
       openCanvas("host", { kind: "host" });
@@ -594,6 +602,7 @@ export default function App() {
     if (room.inviteTicket) {
       setJoinInvite(room.inviteTicket);
     }
+    setJoinPassword("");
     openCanvas("join", { kind: "join" });
   };
 
@@ -1669,7 +1678,7 @@ export default function App() {
                             void (async () => {
                               const next = await runAction(
                                 () =>
-                                  savedEntry
+                                  savedEntry || !isHost
                                     ? api.setRoomSaved(network.lobbyInfo.lobbyId, !isSaved)
                                     : api.saveHostedRoom(
                                         network.lobbyInfo.lobbyId,
@@ -2415,7 +2424,7 @@ export default function App() {
                       <div>
                         <div className="text-zinc-100">Virtual Subnet Firewall Rule</div>
                         <div className="text-xs text-zinc-400">
-                          Automatically allow inbound traffic on 100.88.0.0/24
+                          Automatically allow inbound traffic on PeerBus virtual LANs
                         </div>
                       </div>
                       <CustomCheckbox
