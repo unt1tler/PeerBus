@@ -620,8 +620,10 @@ export function PeerContextMenu({
 interface RoomContextMenuProps {
   menu: { x: number; y: number; room: RecentRoom } | null;
   isActiveHost: boolean;
+  isActiveGuest: boolean;
   onStartHost: (room: RecentRoom) => void;
   onStopHost: () => void;
+  onLeaveGuest: (room: RecentRoom) => void;
   onEditOrOpen: (room: RecentRoom) => void;
   onToggleSave: (room: RecentRoom) => void;
   onCopy: (key: string, value: string) => void;
@@ -632,8 +634,10 @@ interface RoomContextMenuProps {
 export function RoomContextMenu({
   menu,
   isActiveHost,
+  isActiveGuest,
   onStartHost,
   onStopHost,
+  onLeaveGuest,
   onEditOrOpen,
   onToggleSave,
   onCopy,
@@ -648,7 +652,7 @@ export function RoomContextMenu({
 
   const { room } = menu;
   const isHosted = room.role === "host";
-  const estHeight = isHosted ? 245 : 155;
+  const estHeight = isHosted ? 245 : isActiveGuest ? 235 : 195;
   const left = Math.min(menu.x, Math.max(8, window.innerWidth - 208));
   const top = Math.min(menu.y, Math.max(8, window.innerHeight - estHeight));
 
@@ -723,16 +727,57 @@ export function RoomContextMenu({
           </button>
         </>
       ) : (
-        <button
-          type="button"
-          onClick={() => {
-            onEditOrOpen(room);
-            onClose();
-          }}
-          className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
-        >
-          Open Join Setup
-        </button>
+        <>
+          {isActiveGuest ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onEditOrOpen(room);
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+              >
+                Open Room
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onLeaveGuest(room);
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+              >
+                <span>Leave Room</span>
+                <IconPower className="w-3.5 h-3.5 text-zinc-400" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onEditOrOpen(room);
+                onClose();
+              }}
+              className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+            >
+              Open Join Setup
+            </button>
+          )}
+
+          <div className="border-t border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => {
+              onToggleSave(room);
+              onClose();
+            }}
+            className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+          >
+            <span>{room.saved ? "Saved Room" : "Save Room"}</span>
+            {room.saved && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
+          </button>
+        </>
       )}
 
       {room.inviteTicket && (

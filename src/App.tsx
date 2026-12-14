@@ -276,10 +276,6 @@ export default function App() {
     }
     return networks[0];
   }, [networks, selectedLobbyId]);
-  const liveGuestNetworks = useMemo(
-    () => networks.filter((n) => n.mode === "guest"),
-    [networks],
-  );
   const liveByLobbyId = useMemo(() => {
     const map = new Map<string, ActiveNetworkView>();
     for (const n of networks) map.set(n.lobbyInfo.lobbyId, n);
@@ -629,6 +625,22 @@ export default function App() {
     [filteredRecent],
   );
 
+  const filteredNetworkJoinedRooms = useMemo(
+    () =>
+      filteredRecent.filter(
+        (r) => r.role !== "host" && (liveByLobbyId.has(r.lobbyId) || Boolean(r.saved)),
+      ),
+    [filteredRecent, liveByLobbyId],
+  );
+
+  const filteredRoomsPane = useMemo(
+    () =>
+      filteredRecent.filter(
+        (r) => r.role === "host" || liveByLobbyId.has(r.lobbyId) || Boolean(r.saved),
+      ),
+    [filteredRecent, liveByLobbyId],
+  );
+
   const selectedPeer = useMemo(() => {
     if (!network || focus.kind !== "peer") return null;
     return network.peers.find((p) => p.peerId === focus.peerId) ?? null;
@@ -787,6 +799,9 @@ export default function App() {
         isActiveHost={Boolean(
           roomMenu && liveByLobbyId.get(roomMenu.room.lobbyId)?.mode === "host",
         )}
+        isActiveGuest={Boolean(
+          roomMenu && liveByLobbyId.get(roomMenu.room.lobbyId)?.mode === "guest",
+        )}
         onStartHost={(room) => {
           void (async () => {
             const next = await runAction(
@@ -811,6 +826,7 @@ export default function App() {
           const id = roomMenu?.room.lobbyId;
           if (id) void handleStopNetwork(id);
         }}
+        onLeaveGuest={(room) => void handleStopNetwork(room.lobbyId)}
         onEditOrOpen={loadRecentRoom}
         onToggleSave={(room) =>
           void runAction(() => api.setRoomSaved(room.lobbyId, !room.saved))
@@ -902,35 +918,6 @@ export default function App() {
           </div>
 
           <nav className="px-3 space-y-1">
-            {liveGuestNetworks.map((gn) => {
-              const isSelected =
-                nav === "active" &&
-                showCanvasPane &&
-                network?.lobbyInfo.lobbyId === gn.lobbyInfo.lobbyId;
-              return (
-                <button
-                  key={gn.lobbyInfo.lobbyId}
-                  onClick={() => {
-                    setSelectedLobbyId(gn.lobbyInfo.lobbyId);
-                    openCanvas("active", { kind: "room" });
-                  }}
-                  className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                    isSelected
-                      ? "bg-white/[0.13] text-white"
-                      : "text-zinc-300/90 hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <IconPin className="w-[15px] h-[15px] shrink-0" />
-                    <span className="truncate">{gn.roomName}</span>
-                  </span>
-                  <span className="text-[11px] text-zinc-400 font-mono">
-                    {gn.peers.length}
-                  </span>
-                </button>
-              );
-            })}
-
             <button
               onClick={openNewHostForm}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
@@ -1007,53 +994,107 @@ export default function App() {
             </button>
           </div>
 
-          <FadeScroll className="mt-1.5 px-3 space-y-1 flex-1 pb-2">
-
-            {filteredHostedRooms.map((room) => {
-              const liveNet = liveByLobbyId.get(room.lobbyId);
-              const isLive = liveNet?.mode === "host";
-              const isStarting = pendingKey === `host-${room.lobbyId}`;
-              const isSelected = Boolean(
-                isLive &&
-                  network?.lobbyInfo.lobbyId === room.lobbyId &&
-                  nav === "active" &&
-                  showCanvasPane,
-              );
-              return (
-                <button
-                  key={room.lobbyId}
-                  onClick={() => loadRecentRoom(room)}
-                  onContextMenu={(e) => openRoomMenu(e, room)}
-                  className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                    isSelected
-                      ? "bg-white/[0.13] text-white"
-                      : "text-zinc-300/85 hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <IconLaptop
-                      className={`w-[15px] h-[15px] shrink-0 ${
-                        isLive ? "text-emerald-400" : "text-zinc-400"
+          <FadeScroll className="mt-1.5 flex-1 pb-2">
+            {filteredHostedRooms.length > 0 && (
+              <div className="px-3 space-y-1">
+                {filteredHostedRooms.map((room) => {
+                  const liveNet = liveByLobbyId.get(room.lobbyId);
+                  const isLive = liveNet?.mode === "host";
+                  const isStarting = pendingKey === `host-${room.lobbyId}`;
+                  const isSelected = Boolean(
+                    isLive &&
+                      network?.lobbyInfo.lobbyId === room.lobbyId &&
+                      nav === "active" &&
+                      showCanvasPane,
+                  );
+                  return (
+                    <button
+                      key={room.lobbyId}
+                      onClick={() => loadRecentRoom(room)}
+                      onContextMenu={(e) => openRoomMenu(e, room)}
+                      className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                        isSelected
+                          ? "bg-white/[0.13] text-white"
+                          : "text-zinc-300/85 hover:bg-white/[0.06]"
                       }`}
-                    />
-                    <span className="truncate">{room.name}</span>
-                  </span>
-                  {isStarting ? (
-                    <span className="text-zinc-300 shrink-0 flex items-center">
-                      <BtnSpinner />
-                    </span>
-                  ) : isLive && liveNet ? (
-                    <span className="text-[11px] font-mono text-emerald-400 shrink-0">
-                      {liveNet.peers.length}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
-                      {room.saved ? "Saved" : "Host"}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <IconLaptop
+                          className={`w-[15px] h-[15px] shrink-0 ${
+                            isLive ? "text-emerald-400" : "text-zinc-400"
+                          }`}
+                        />
+                        <span className="truncate">{room.name}</span>
+                      </span>
+                      {isStarting ? (
+                        <span className="text-zinc-300 shrink-0 flex items-center">
+                          <BtnSpinner />
+                        </span>
+                      ) : isLive && liveNet ? (
+                        <span className="text-[11px] font-mono text-emerald-400 shrink-0">
+                          {liveNet.peers.length}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
+                          {room.saved ? "Saved" : "Host"}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {filteredHostedRooms.length > 0 && filteredNetworkJoinedRooms.length > 0 && (
+              <div className="my-2 border-t border-white/[0.07]" />
+            )}
+
+            {filteredNetworkJoinedRooms.length > 0 && (
+              <div className="px-3 space-y-1">
+                {filteredNetworkJoinedRooms.map((room) => {
+                  const liveNet = liveByLobbyId.get(room.lobbyId);
+                  const isLive = Boolean(liveNet);
+                  const isSelected = Boolean(
+                    isLive &&
+                      network?.lobbyInfo.lobbyId === room.lobbyId &&
+                      nav === "active" &&
+                      showCanvasPane,
+                  );
+                  return (
+                    <button
+                      key={room.lobbyId}
+                      onClick={() => loadRecentRoom(room)}
+                      onContextMenu={(e) => openRoomMenu(e, room)}
+                      className={`w-full h-[29px] px-2.5 flex items-center justify-between gap-2 rounded-[7px] text-[13px] transition-colors ${
+                        isSelected
+                          ? "bg-white/[0.13] text-white"
+                          : "text-zinc-300/85 hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <IconLink
+                          className={`w-[15px] h-[15px] shrink-0 ${
+                            liveNet?.isConnected ? "text-emerald-400" : "text-zinc-400"
+                          }`}
+                        />
+                        <span className="truncate">{room.name}</span>
+                      </span>
+                      {liveNet && (
+                        <span
+                          className={`text-[10.5px] font-mono shrink-0 ${
+                            liveNet.isConnected ? "text-emerald-400" : "text-zinc-400"
+                          }`}
+                        >
+                          {liveNet.isConnected
+                            ? `Connected • ${liveNet.peers.length}`
+                            : "Offline"}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </FadeScroll>
 
           <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
@@ -1254,12 +1295,12 @@ export default function App() {
 
             {(nav === "host" || nav === "join") && (
               <>
-                {filteredRecent.length === 0 ? (
+                {filteredRoomsPane.length === 0 ? (
                   <div className="flex-1 flex items-center justify-center px-4 text-center text-[11.5px] leading-relaxed text-zinc-400/75">
                     No active or saved rooms. Use the sidebar to host or join.
                   </div>
                 ) : (
-                  filteredRecent.map(renderRoomRow)
+                  filteredRoomsPane.map(renderRoomRow)
                 )}
               </>
             )}
@@ -1615,7 +1656,7 @@ export default function App() {
                       </p>
                     </div>
 
-                    {isHost && (() => {
+                    {(() => {
                       const savedEntry = state?.recentRooms.find(
                         (r) => r.lobbyId === network.lobbyInfo.lobbyId,
                       );
