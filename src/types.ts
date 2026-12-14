@@ -18,6 +18,9 @@ export interface RecentRoom {
   role: "host" | "guest" | string;
   inviteTicket?: string | null;
   lastUsedAt: number;
+  saved?: boolean;
+  maxPlayers?: number | null;
+  whitelistOnly?: boolean | null;
 }
 
 export interface DriverStatus {

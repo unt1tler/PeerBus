@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { IconArrowDown, IconBlock, IconCheck, IconClose, IconCopy, IconKick } from "./icons";
-import type { ConnectedPeerInfo } from "./types";
+import {
+  IconArrowDown,
+  IconBlock,
+  IconCheck,
+  IconClose,
+  IconCopy,
+  IconKick,
+  IconPower,
+  IconTrash,
+} from "./icons";
+import type { ConnectedPeerInfo, RecentRoom } from "./types";
 
 interface CustomCheckboxProps {
   checked: boolean;
@@ -562,6 +571,187 @@ export function PeerContextMenu({
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+interface RoomContextMenuProps {
+  menu: { x: number; y: number; room: RecentRoom } | null;
+  isActiveHost: boolean;
+  onStartHost: (room: RecentRoom) => void;
+  onStopHost: () => void;
+  onEditOrOpen: (room: RecentRoom) => void;
+  onToggleSave: (room: RecentRoom) => void;
+  onCopy: (key: string, value: string) => void;
+  onDelete: (room: RecentRoom) => void;
+  onClose: () => void;
+}
+
+export function RoomContextMenu({
+  menu,
+  isActiveHost,
+  onStartHost,
+  onStopHost,
+  onEditOrOpen,
+  onToggleSave,
+  onCopy,
+  onDelete,
+  onClose,
+}: RoomContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu, onClose]);
+
+  if (!menu) return null;
+
+  const { room } = menu;
+  const isHosted = room.role === "host";
+  const estHeight = isHosted ? 245 : 155;
+  const left = Math.min(menu.x, Math.max(8, window.innerWidth - 208));
+  const top = Math.min(menu.y, Math.max(8, window.innerHeight - estHeight));
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ left, top }}
+      className="panel-enter fixed z-[80] w-[200px] rounded-[8px] bg-[#2b2a30] border border-white/[0.1] shadow-2xl overflow-hidden"
+    >
+      {isHosted ? (
+        <>
+          {isActiveHost ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onEditOrOpen(room);
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+              >
+                Open Room
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onStopHost();
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+              >
+                <span>Stop Hosting</span>
+                <IconPower className="w-3.5 h-3.5 text-zinc-400" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onStartHost(room);
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+              >
+                Host Room
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onEditOrOpen(room);
+                  onClose();
+                }}
+                className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+              >
+                Edit Setup
+              </button>
+            </>
+          )}
+
+          <div className="border-t border-white/[0.08]" />
+          <button
+            type="button"
+            onClick={() => {
+              onToggleSave(room);
+              onClose();
+            }}
+            className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+          >
+            <span>{room.saved ? "Saved Room" : "Save Room"}</span>
+            {room.saved && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            onEditOrOpen(room);
+            onClose();
+          }}
+          className="w-full px-3 py-[7px] text-[12px] font-normal text-left text-zinc-200 hover:bg-white/[0.08] transition-colors"
+        >
+          Open Join Setup
+        </button>
+      )}
+
+      {room.inviteTicket && (
+        <button
+          type="button"
+          onClick={() => {
+            onCopy(`room-ctx-inv-${room.lobbyId}`, room.inviteTicket!);
+            onClose();
+          }}
+          className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+        >
+          <span>Copy Invite</span>
+          <IconCopy className="w-3.5 h-3.5 text-zinc-400" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          onCopy(`room-ctx-id-${room.lobbyId}`, room.lobbyId);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-zinc-200 hover:bg-white/[0.08] transition-colors flex items-center justify-between gap-2"
+      >
+        <span>Copy Lobby ID</span>
+        <IconCopy className="w-3.5 h-3.5 text-zinc-400" />
+      </button>
+
+      <div className="border-t border-white/[0.08]" />
+      <button
+        type="button"
+        onClick={() => {
+          onDelete(room);
+          onClose();
+        }}
+        className="w-full px-3 py-[7px] text-[12px] font-normal text-[#fca5a5] hover:bg-[#452227] transition-colors flex items-center justify-between gap-2"
+      >
+        <span>
+          {isHosted
+            ? isActiveHost
+              ? "Stop & Delete Room"
+              : "Delete Room"
+            : "Remove from Recent"}
+        </span>
+        <IconTrash className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 }

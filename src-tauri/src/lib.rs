@@ -52,6 +52,8 @@ pub fn run() {
             commands::host_kick_peer,
             commands::host_block_peer,
             commands::host_unblock_peer,
+            commands::save_hosted_room,
+            commands::set_room_saved,
             commands::remove_recent_room,
             commands::clear_recent_rooms,
         ])

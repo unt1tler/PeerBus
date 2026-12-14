@@ -7,6 +7,7 @@ import {
   CustomSelect,
   PaneContextMenu,
   PeerContextMenu,
+  RoomContextMenu,
   TopPillToast,
   type ToastNotice,
 } from "./components";
@@ -132,7 +133,13 @@ export default function App() {
     y: number;
     peer: ConnectedPeerInfo;
   } | null>(null);
+  const [roomMenu, setRoomMenu] = useState<{
+    x: number;
+    y: number;
+    room: RecentRoom;
+  } | null>(null);
 
+  const [hostEditingLobbyId, setHostEditingLobbyId] = useState<string | null>(null);
   const [hostName, setHostName] = useState("");
   const [hostPassword, setHostPassword] = useState("");
   const [hostMaxPlayers, setHostMaxPlayers] = useState(8);
@@ -314,6 +321,7 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
     setPeerMenu(null);
+    setRoomMenu(null);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setPaneMenu({ x: rect.left, y: rect.bottom + 6 });
   };
@@ -322,7 +330,16 @@ export default function App() {
     e.preventDefault();
     e.stopPropagation();
     setPaneMenu(null);
+    setRoomMenu(null);
     setPeerMenu({ x: e.clientX, y: e.clientY, peer });
+  };
+
+  const openRoomMenu = (e: React.MouseEvent, room: RecentRoom) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setPaneMenu(null);
+    setPeerMenu(null);
+    setRoomMenu({ x: e.clientX, y: e.clientY, room });
   };
 
   const copyText = (key: string, value: string) => {
@@ -361,10 +378,26 @@ export default function App() {
         hostPassword.trim() ? hostPassword : null,
         hostMaxPlayers,
         hostWhitelistOnly,
+        hostEditingLobbyId,
       ),
     );
     if (next?.network) {
+      setHostEditingLobbyId(null);
       openCanvas("active", { kind: "room" });
+    }
+  };
+
+  const handleSaveHostSetup = async () => {
+    const next = await runAction(() =>
+      api.saveHostedRoom(
+        hostEditingLobbyId,
+        hostName,
+        hostMaxPlayers,
+        hostWhitelistOnly,
+      ),
+    );
+    if (next) {
+      notify("info", "Room saved");
     }
   };
 
@@ -404,8 +437,15 @@ export default function App() {
   };
 
   const loadRecentRoom = (room: RecentRoom) => {
+    if (network?.lobbyInfo.lobbyId === room.lobbyId) {
+      openCanvas("active", { kind: "room" });
+      return;
+    }
     if (room.role === "host") {
+      setHostEditingLobbyId(room.lobbyId);
       setHostName(room.name);
+      if (room.maxPlayers) setHostMaxPlayers(room.maxPlayers);
+      if (room.whitelistOnly != null) setHostWhitelistOnly(room.whitelistOnly);
       openCanvas("host", { kind: "host" });
       return;
     }
@@ -437,6 +477,11 @@ export default function App() {
         r.lobbyId.toLowerCase().includes(query),
     );
   }, [state?.recentRooms, query]);
+
+  const filteredHostedRooms = useMemo(
+    () => filteredRecent.filter((r) => r.role === "host"),
+    [filteredRecent],
+  );
 
   const selectedPeer = useMemo(() => {
     if (!network || focus.kind !== "peer") return null;
@@ -527,6 +572,40 @@ export default function App() {
         onKick={(peer) => setModalPrompt({ kind: "kick", peer })}
         onBlock={(peer) => setModalPrompt({ kind: "block", peer })}
         onClose={() => setPeerMenu(null)}
+      />
+
+      <RoomContextMenu
+        menu={roomMenu}
+        isActiveHost={Boolean(
+          roomMenu && isHost && network?.lobbyInfo.lobbyId === roomMenu.room.lobbyId,
+        )}
+        onStartHost={(room) => {
+          void (async () => {
+            const next = await runAction(() =>
+              api.hostLobby(
+                room.name,
+                null,
+                room.maxPlayers ?? hostMaxPlayers,
+                room.whitelistOnly ?? false,
+                room.lobbyId,
+              ),
+            );
+            if (next?.network) {
+              openCanvas("active", { kind: "room" });
+            }
+          })();
+        }}
+        onStopHost={() => void runAction(api.leaveNetwork)}
+        onEditOrOpen={loadRecentRoom}
+        onToggleSave={(room) =>
+          void runAction(() => api.setRoomSaved(room.lobbyId, !room.saved))
+        }
+        onCopy={(key, val) => {
+          copyText(key, val);
+          notify("info", "Copied to clipboard");
+        }}
+        onDelete={(room) => void runAction(() => api.removeRecentRoom(room.lobbyId))}
+        onClose={() => setRoomMenu(null)}
       />
 
       <div
@@ -628,7 +707,10 @@ export default function App() {
             )}
 
             <button
-              onClick={() => openCanvas("host", { kind: "host" })}
+              onClick={() => {
+                setHostEditingLobbyId(null);
+                openCanvas("host", { kind: "host" });
+              }}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "host" && showCanvasPane
                   ? "bg-white/[0.13] text-white"
@@ -681,7 +763,10 @@ export default function App() {
           <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
             <span>Network</span>
             <button
-              onClick={() => openCanvas("host", { kind: "host" })}
+              onClick={() => {
+                setHostEditingLobbyId(null);
+                openCanvas("host", { kind: "host" });
+              }}
               className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
               title="Host New Room"
             >
@@ -704,21 +789,25 @@ export default function App() {
               </span>
             </button>
 
-            {filteredRecent.slice(0, 7).map((room) => (
-              <button
-                key={room.lobbyId}
-                onClick={() => loadRecentRoom(room)}
-                className="w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <IconLaptop className="w-[15px] h-[15px] text-zinc-400 shrink-0" />
-                  <span className="truncate">{room.name}</span>
-                </span>
-                <span className="text-[11px] text-zinc-400/80 capitalize">
-                  {room.role}
-                </span>
-              </button>
-            ))}
+            {filteredHostedRooms.slice(0, 7).map((room) => {
+              const isLive = isHost && network?.lobbyInfo.lobbyId === room.lobbyId;
+              return (
+                <button
+                  key={room.lobbyId}
+                  onClick={() => loadRecentRoom(room)}
+                  onContextMenu={(e) => openRoomMenu(e, room)}
+                  className="w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <IconLaptop className="w-[15px] h-[15px] text-zinc-400 shrink-0" />
+                    <span className="truncate">{room.name}</span>
+                  </span>
+                  <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
+                    {isLive ? "Live" : room.saved ? "Saved" : "Host"}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
@@ -940,6 +1029,7 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
+                      onContextMenu={(e) => openRoomMenu(e, room)}
                       className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
@@ -977,6 +1067,7 @@ export default function App() {
                     <div
                       key={room.lobbyId}
                       onClick={() => loadRecentRoom(room)}
+                      onContextMenu={(e) => openRoomMenu(e, room)}
                       className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
@@ -1211,7 +1302,15 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end pt-1">
+                  <div className="flex justify-end items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleSaveHostSetup()}
+                      className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.11] text-zinc-200 text-[12px] disabled:opacity-50 transition-colors"
+                    >
+                      Save Room
+                    </button>
                     <button
                       type="submit"
                       disabled={busy}
@@ -1259,40 +1358,82 @@ export default function App() {
                     </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
-                  >
-                    {busy ? "Connecting..." : "Join Room"}
-                  </button>
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                    >
+                      {busy ? "Connecting..." : "Join Room"}
+                    </button>
+                  </div>
                 </form>
               )}
 
               {focus.kind === "room" && network && (
                 <div className="space-y-5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                        {network.roomName}
-                      </h1>
-                      {network.lobbyInfo.locked && (
-                        <IconLock className="w-4 h-4 text-zinc-400" />
-                      )}
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                          {network.roomName}
+                        </h1>
+                        {network.lobbyInfo.locked && (
+                          <IconLock className="w-4 h-4 text-zinc-400" />
+                        )}
+                      </div>
+                      <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
+                        <span>{isHost ? "Hosting" : "Connected"}</span>
+                        <span>•</span>
+                        <span className="font-mono text-zinc-300">{network.virtualIp}</span>
+                        <span>•</span>
+                        <span>
+                          {network.peers.length}/{network.lobbyInfo.maxPlayers} peers
+                        </span>
+                        <span>•</span>
+                        <span>
+                          {state?.driver.nicMode === "wintun" ? "Wintun NIC" : "Userspace"}
+                        </span>
+                      </p>
                     </div>
-                    <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
-                      <span>{isHost ? "Hosting" : "Connected"}</span>
-                      <span>•</span>
-                      <span className="font-mono text-zinc-300">{network.virtualIp}</span>
-                      <span>•</span>
-                      <span>
-                        {network.peers.length}/{network.lobbyInfo.maxPlayers} peers
-                      </span>
-                      <span>•</span>
-                      <span>
-                        {state?.driver.nicMode === "wintun" ? "Wintun NIC" : "Userspace"}
-                      </span>
-                    </p>
+
+                    {isHost && (() => {
+                      const savedEntry = state?.recentRooms.find(
+                        (r) => r.lobbyId === network.lobbyInfo.lobbyId,
+                      );
+                      const isSaved = Boolean(savedEntry?.saved);
+                      return (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            void (async () => {
+                              const next = await runAction(() =>
+                                savedEntry
+                                  ? api.setRoomSaved(network.lobbyInfo.lobbyId, !isSaved)
+                                  : api.saveHostedRoom(
+                                      network.lobbyInfo.lobbyId,
+                                      network.roomName,
+                                      network.lobbyInfo.maxPlayers,
+                                      network.lobbyInfo.whitelistOnly,
+                                    ),
+                              );
+                              if (next) {
+                                notify("info", isSaved ? "Removed from saved rooms" : "Room saved");
+                              }
+                            })();
+                          }}
+                          className={`h-[28px] px-3 rounded-[7px] text-[12px] shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                            isSaved
+                              ? "bg-white/[0.12] text-white hover:bg-white/[0.16]"
+                              : "bg-white/[0.06] text-zinc-200 hover:bg-white/[0.11]"
+                          }`}
+                        >
+                          {isSaved && <IconCheck className="w-3.5 h-3.5 text-emerald-400" />}
+                          <span>{isSaved ? "Saved" : "Save Room"}</span>
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   {!network.isConnected && (

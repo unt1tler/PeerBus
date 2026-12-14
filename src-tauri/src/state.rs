@@ -87,6 +87,12 @@ pub struct RecentRoom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invite_ticket: Option<String>,
     pub last_used_at: u64,
+    #[serde(default)]
+    pub saved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_players: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whitelist_only: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -234,19 +240,21 @@ impl InnerState {
         }
     }
 
-    pub fn push_recent(&mut self, lobby_id: String, name: String, role: &str, invite_ticket: Option<String>) {
-        self.recent_rooms.retain(|r| r.lobby_id != lobby_id);
-        self.recent_rooms.insert(
-            0,
-            RecentRoom {
-                lobby_id,
-                name,
-                role: role.to_owned(),
-                invite_ticket,
-                last_used_at: unix_now(),
-            },
-        );
-        self.recent_rooms.truncate(12);
+    pub fn upsert_recent(&mut self, mut entry: RecentRoom, preserve_saved: bool) {
+        let prev = self.recent_rooms.iter().find(|r| r.lobby_id == entry.lobby_id).cloned();
+        if preserve_saved {
+            entry.saved = prev.as_ref().is_some_and(|r| r.saved) || entry.saved;
+        }
+        if entry.max_players.is_none() {
+            entry.max_players = prev.as_ref().and_then(|r| r.max_players);
+        }
+        if entry.whitelist_only.is_none() {
+            entry.whitelist_only = prev.as_ref().and_then(|r| r.whitelist_only);
+        }
+        entry.last_used_at = unix_now();
+        self.recent_rooms.retain(|r| r.lobby_id != entry.lobby_id);
+        self.recent_rooms.insert(0, entry);
+        self.recent_rooms.truncate(16);
         self.save_config();
     }
 

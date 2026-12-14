@@ -1,6 +1,6 @@
 use crate::state::{
     app_data_dir, is_elevated, ActiveSession, AppSettings, AppStateSnapshot, GuestRuntime,
-    HostRuntime, NicMode, PeerBusState,
+    HostRuntime, NicMode, PeerBusState, RecentRoom,
 };
 use peerbus_node::{loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub, InviteTicket};
 #[cfg(windows)]
@@ -184,6 +184,7 @@ pub async fn host_lobby(
     password: Option<String>,
     max_players: u16,
     whitelist_only: bool,
+    lobby_id: Option<String>,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
@@ -215,8 +216,13 @@ pub async fn host_lobby(
         .parse()
         .map_err(|e| format!("Invalid bind port: {e}"))?;
 
+    let resolved_lobby_id = lobby_id
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("pb-{}", uuid_short()));
+
     let cfg = HostConfig {
-        lobby_id: format!("pb-{}", uuid_short()),
+        lobby_id: resolved_lobby_id,
         name: clean_name.clone(),
         game: None,
         tags: Vec::new(),
@@ -247,7 +253,19 @@ pub async fn host_lobby(
     let info = handle.lobby_info().await.ok();
     let invite_ticket = handle.invite_ticket().await.ok();
     if let Some(info) = info {
-        guard.push_recent(info.lobby_id, clean_name, "host", invite_ticket);
+        guard.upsert_recent(
+            RecentRoom {
+                lobby_id: info.lobby_id,
+                name: clean_name,
+                role: "host".into(),
+                invite_ticket,
+                last_used_at: 0,
+                saved: false,
+                max_players: Some(max_players.clamp(2, 64)),
+                whitelist_only: Some(whitelist_only),
+            },
+            true,
+        );
     }
 
     guard.session = ActiveSession::Host(HostRuntime {
@@ -313,11 +331,18 @@ pub async fn join_lobby(
         ticket.lobby_name.clone()
     };
 
-    guard.push_recent(
-        ticket.lobby_id,
-        room_name.clone(),
-        "guest",
-        Some(invite_code.trim().to_owned()),
+    guard.upsert_recent(
+        RecentRoom {
+            lobby_id: ticket.lobby_id,
+            name: room_name.clone(),
+            role: "guest".into(),
+            invite_ticket: Some(invite_code.trim().to_owned()),
+            last_used_at: 0,
+            saved: false,
+            max_players: None,
+            whitelist_only: None,
+        },
+        true,
     );
 
     guard.session = ActiveSession::Guest(GuestRuntime {
@@ -475,11 +500,101 @@ pub async fn host_unblock_peer(
 }
 
 #[tauri::command]
+pub async fn save_hosted_room(
+    lobby_id: Option<String>,
+    name: String,
+    max_players: u16,
+    whitelist_only: bool,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    let clean_name: String = {
+        let t = name.trim();
+        if t.is_empty() {
+            format!("{}'s Room", guard.identity.display_name)
+        } else {
+            t.chars().take(48).collect()
+        }
+    };
+    let clean_players = max_players.clamp(2, 64);
+
+    let existing_by_id = lobby_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|id| guard.recent_rooms.iter().find(|r| r.lobby_id == id).cloned());
+
+    let existing_by_name = if existing_by_id.is_none() {
+        guard
+            .recent_rooms
+            .iter()
+            .find(|r| r.role == "host" && r.saved && r.name.eq_ignore_ascii_case(&clean_name))
+            .cloned()
+    } else {
+        None
+    };
+
+    let matched = existing_by_id.or(existing_by_name);
+    let target_id = matched
+        .as_ref()
+        .map(|r| r.lobby_id.clone())
+        .or_else(|| {
+            lobby_id
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| format!("pb-{}", uuid_short()));
+    let invite_ticket = matched.and_then(|r| r.invite_ticket);
+
+    guard.upsert_recent(
+        RecentRoom {
+            lobby_id: target_id,
+            name: clean_name,
+            role: "host".into(),
+            invite_ticket,
+            last_used_at: 0,
+            saved: true,
+            max_players: Some(clean_players),
+            whitelist_only: Some(whitelist_only),
+        },
+        false,
+    );
+
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn set_room_saved(
+    lobby_id: String,
+    saved: bool,
+    state: State<'_, PeerBusState>,
+) -> Result<AppStateSnapshot, String> {
+    let mut guard = state.0.lock().await;
+    if let Some(room) = guard.recent_rooms.iter_mut().find(|r| r.lobby_id == lobby_id) {
+        room.saved = saved;
+        guard.save_config();
+    }
+    Ok(guard.snapshot().await)
+}
+
+#[tauri::command]
 pub async fn remove_recent_room(
     lobby_id: String,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
     let mut guard = state.0.lock().await;
+    let is_active_host = match &guard.session {
+        ActiveSession::Host(rt) => rt
+            .handle
+            .lobby_info()
+            .await
+            .map(|info| info.lobby_id == lobby_id)
+            .unwrap_or(false),
+        _ => false,
+    };
+    if is_active_host {
+        guard.stop_active().await;
+    }
     guard.recent_rooms.retain(|r| r.lobby_id != lobby_id);
     guard.save_config();
     Ok(guard.snapshot().await)

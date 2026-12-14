@@ -23,12 +23,14 @@ export const api = {
     password: string | null,
     maxPlayers: number,
     whitelistOnly: boolean,
+    lobbyId?: string | null,
   ) =>
     invoke<AppStateSnapshot>("host_lobby", {
       name,
       password,
       maxPlayers,
       whitelistOnly,
+      lobbyId: lobbyId ?? null,
     }),
 
   joinLobby: (inviteCode: string, password: string | null) =>
@@ -59,6 +61,22 @@ export const api = {
 
   hostUnblockPeer: (peerId: string) =>
     invoke<AppStateSnapshot>("host_unblock_peer", { peerId }),
+
+  saveHostedRoom: (
+    lobbyId: string | null,
+    name: string,
+    maxPlayers: number,
+    whitelistOnly: boolean,
+  ) =>
+    invoke<AppStateSnapshot>("save_hosted_room", {
+      lobbyId,
+      name,
+      maxPlayers,
+      whitelistOnly,
+    }),
+
+  setRoomSaved: (lobbyId: string, saved: boolean) =>
+    invoke<AppStateSnapshot>("set_room_saved", { lobbyId, saved }),
 
   removeRecentRoom: (lobbyId: string) =>
     invoke<AppStateSnapshot>("remove_recent_room", { lobbyId }),
