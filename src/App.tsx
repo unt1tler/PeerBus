@@ -74,8 +74,9 @@ const MAX_PEERS_OPTIONS = [
 ];
 
 const BACKDROP_OPTIONS = [
-  { value: "mica", label: "Smooth Mica" },
   { value: "acrylic", label: "Frosted Acrylic" },
+  { value: "blur", label: "Smooth Blur" },
+  { value: "mica", label: "Windows Mica" },
 ];
 
 const TOAST_DURATION_OPTIONS = [
@@ -2411,7 +2412,7 @@ export default function App() {
                       <div>
                         <div className="text-zinc-100">Sidebar Backdrop</div>
                         <div className="text-xs text-zinc-400">
-                          Smooth Mica (no grain) or Frosted Acrylic
+                          Frosted Acrylic, Smooth Blur, or Windows Mica
                         </div>
                       </div>
                       <div className="w-40">

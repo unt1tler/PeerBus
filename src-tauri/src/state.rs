@@ -34,6 +34,8 @@ pub struct AppSettings {
     pub default_max_players: u16,
     #[serde(default = "default_backdrop_style")]
     pub backdrop_style: String,
+    #[serde(default)]
+    pub backdrop_migrated: bool,
     #[serde(default = "default_true")]
     pub toast_enabled: bool,
     #[serde(default = "default_toast_duration")]
@@ -69,7 +71,7 @@ fn default_max_players() -> u16 {
 }
 
 fn default_backdrop_style() -> String {
-    "mica".into()
+    "acrylic".into()
 }
 
 fn default_toast_duration() -> u32 {
@@ -96,6 +98,7 @@ impl Default for AppSettings {
             allow_firewall_rule: true,
             default_max_players: default_max_players(),
             backdrop_style: default_backdrop_style(),
+            backdrop_migrated: true,
             toast_enabled: true,
             toast_duration_ms: default_toast_duration(),
             discord_rpc_enabled: true,
@@ -237,7 +240,7 @@ impl PeerBusState {
             .ok()
             .and_then(|s| serde_json::from_str::<PersistedConfig>(&s).ok());
 
-        let (identity, settings, recent_rooms) = match persisted {
+        let (identity, mut settings, recent_rooms) = match persisted {
             Some(cfg) => {
                 let id = PeerIdentity::from_saved(&cfg.identity)
                     .unwrap_or_else(|_| PeerIdentity::generate(default_username()));
@@ -249,6 +252,10 @@ impl PeerBusState {
                 Vec::new(),
             ),
         };
+        if !settings.backdrop_migrated {
+            settings.backdrop_style = "acrylic".into();
+            settings.backdrop_migrated = true;
+        }
 
         let (discord_tx, _) = watch::channel(DiscordPresenceState::default());
         let discord_status = Arc::new(StdMutex::new(DiscordRpcStatus::default()));

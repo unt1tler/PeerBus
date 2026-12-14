@@ -62,11 +62,12 @@ pub async fn update_settings(
     };
     settings.interface_metric = settings.interface_metric.clamp(1, 999);
     settings.default_max_players = settings.default_max_players.clamp(2, 64);
-    settings.backdrop_style = if settings.backdrop_style == "acrylic" {
-        "acrylic".into()
-    } else {
-        "mica".into()
+    settings.backdrop_style = match settings.backdrop_style.as_str() {
+        "mica" => "mica".into(),
+        "blur" => "blur".into(),
+        _ => "acrylic".into(),
     };
+    settings.backdrop_migrated = true;
     settings.toast_duration_ms = settings.toast_duration_ms.clamp(1500, 15000);
     settings.discord_app_id = settings.discord_app_id.trim().chars().take(32).collect();
     settings.discord_title = settings.discord_title.trim().chars().take(128).collect();

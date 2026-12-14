@@ -7,7 +7,8 @@ export interface AppSettings {
   interfaceMetric: number;
   allowFirewallRule: boolean;
   defaultMaxPlayers: number;
-  backdropStyle: "mica" | "acrylic" | string;
+  backdropStyle: "acrylic" | "blur" | "mica" | string;
+  backdropMigrated?: boolean;
   toastEnabled: boolean;
   toastDurationMs: number;
   discordRpcEnabled: boolean;
