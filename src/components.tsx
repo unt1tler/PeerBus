@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   IconArrowDown,
   IconBlock,
@@ -10,6 +10,60 @@ import {
   IconTrash,
 } from "./icons";
 import type { ConnectedPeerInfo, RecentRoom } from "./types";
+
+interface FadeScrollProps {
+  children: ReactNode;
+  className?: string;
+}
+
+export function FadeScroll({ children, className = "" }: FadeScrollProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    const update = () => {
+      const top = el.scrollTop > 3;
+      const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 3;
+      setEdges((prev) =>
+        prev.top === top && prev.bottom === bottom ? prev : { top, bottom },
+      );
+    };
+
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    if (el.firstElementChild) {
+      ro.observe(el.firstElementChild);
+    }
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, [children]);
+
+  const mask =
+    edges.top && edges.bottom
+      ? "linear-gradient(to bottom, transparent 0px, black 18px, black calc(100% - 22px), transparent 100%)"
+      : edges.top
+        ? "linear-gradient(to bottom, transparent 0px, black 18px, black 100%)"
+        : edges.bottom
+          ? "linear-gradient(to bottom, black 0px, black calc(100% - 22px), transparent 100%)"
+          : undefined;
+
+  return (
+    <div
+      ref={ref}
+      style={mask ? { maskImage: mask, WebkitMaskImage: mask } : undefined}
+      className={`overflow-y-auto ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
 
 interface CustomCheckboxProps {
   checked: boolean;
@@ -93,27 +147,29 @@ export function CustomSelect<T extends string | number>({
 
       {open && (
         <div className="panel-enter absolute left-0 right-0 top-[calc(100%+4px)] z-50 rounded-[8px] bg-[#2f2e34] border border-white/[0.1] shadow-xl overflow-hidden">
-          {options.map((opt) => {
-            const isSelected = opt.value === value;
-            return (
-              <button
-                key={String(opt.value)}
-                type="button"
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`w-full px-3 py-[7px] text-[12px] font-normal flex items-center justify-between transition-colors ${
-                  isSelected
-                    ? "bg-white/[0.1] text-white"
-                    : "text-zinc-300 hover:bg-white/[0.06]"
-                }`}
-              >
-                <span>{opt.label}</span>
-                {isSelected && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
-              </button>
-            );
-          })}
+          <FadeScroll className="max-h-[210px]">
+            {options.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full px-3 py-[7px] text-[12px] font-normal flex items-center justify-between transition-colors ${
+                    isSelected
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-300 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {isSelected && <IconCheck className="w-3.5 h-3.5 text-zinc-100" />}
+                </button>
+              );
+            })}
+          </FadeScroll>
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@ import {
   ConfirmModal,
   CustomCheckbox,
   CustomSelect,
+  FadeScroll,
   PaneContextMenu,
   PeerContextMenu,
   RoomContextMenu,
@@ -269,13 +270,7 @@ export default function App() {
   const online = Boolean(network && network.isConnected);
 
   useEffect(() => {
-    if (network && nav === "host" && focus.kind === "host") {
-      setNav("active");
-      setFocus({ kind: "room" });
-    } else if (network && nav === "join" && focus.kind === "join") {
-      setNav("active");
-      setFocus({ kind: "room" });
-    } else if (
+    if (
       !network &&
       (nav === "active" ||
         focus.kind === "room" ||
@@ -487,6 +482,8 @@ export default function App() {
     );
     if (next?.network) {
       setHostEditingLobbyId(null);
+      setHostName("");
+      setHostPassword("");
       openCanvas("active", { kind: "room" });
     }
   };
@@ -504,8 +501,18 @@ export default function App() {
       "save-host-setup",
     );
     if (next) {
+      setHostEditingLobbyId(null);
+      setHostName("");
+      setHostPassword("");
       notify("info", "Room saved");
     }
+  };
+
+  const openNewHostForm = () => {
+    setHostEditingLobbyId(null);
+    setHostName("");
+    setHostPassword("");
+    openCanvas("host", { kind: "host" });
   };
 
   const handleJoin = async (e: React.FormEvent) => {
@@ -797,11 +804,11 @@ export default function App() {
           </div>
 
           <nav className="px-3 space-y-1">
-            {network && (
+            {network && !isHost && (
               <button
                 onClick={() => openCanvas("active", { kind: "room" })}
                 className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                  nav === "active"
+                  nav === "active" && showCanvasPane
                     ? "bg-white/[0.13] text-white"
                     : "text-zinc-300/90 hover:bg-white/[0.06]"
                 }`}
@@ -817,10 +824,7 @@ export default function App() {
             )}
 
             <button
-              onClick={() => {
-                setHostEditingLobbyId(null);
-                openCanvas("host", { kind: "host" });
-              }}
+              onClick={openNewHostForm}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
                 nav === "host" && showCanvasPane
                   ? "bg-white/[0.13] text-white"
@@ -873,10 +877,7 @@ export default function App() {
           <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
             <span>Network</span>
             <button
-              onClick={() => {
-                setHostEditingLobbyId(null);
-                openCanvas("host", { kind: "host" });
-              }}
+              onClick={openNewHostForm}
               className="p-0.5 rounded hover:text-zinc-200 hover:bg-white/[0.08] transition-colors"
               title="Host New Room"
             >
@@ -884,7 +885,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="mt-1.5 px-3 space-y-1 overflow-y-auto flex-1">
+          <FadeScroll className="mt-1.5 px-3 space-y-1 flex-1 pb-2">
             <button
               onClick={() => openCanvas("settings", { kind: "settings", tab: currentSettingsTab })}
               className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
@@ -899,26 +900,41 @@ export default function App() {
               </span>
             </button>
 
-            {filteredHostedRooms.slice(0, 7).map((room) => {
+            {filteredHostedRooms.map((room) => {
               const isLive = isHost && network?.lobbyInfo.lobbyId === room.lobbyId;
+              const isSelected = isLive && nav === "active" && showCanvasPane;
               return (
                 <button
                   key={room.lobbyId}
                   onClick={() => loadRecentRoom(room)}
                   onContextMenu={(e) => openRoomMenu(e, room)}
-                  className="w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] text-zinc-300/85 hover:bg-white/[0.06] transition-colors"
+                  className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                    isSelected
+                      ? "bg-white/[0.13] text-white"
+                      : "text-zinc-300/85 hover:bg-white/[0.06]"
+                  }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <IconLaptop className="w-[15px] h-[15px] text-zinc-400 shrink-0" />
+                    <IconLaptop
+                      className={`w-[15px] h-[15px] shrink-0 ${
+                        isLive ? "text-emerald-400" : "text-zinc-400"
+                      }`}
+                    />
                     <span className="truncate">{room.name}</span>
                   </span>
-                  <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
-                    {isLive ? "Live" : room.saved ? "Saved" : "Host"}
-                  </span>
+                  {isLive ? (
+                    <span className="text-[11px] font-mono text-emerald-400 shrink-0">
+                      {network.peers.length}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-zinc-400/80 capitalize shrink-0">
+                      {room.saved ? "Saved" : "Host"}
+                    </span>
+                  )}
                 </button>
               );
             })}
-          </div>
+          </FadeScroll>
 
           <div className="h-9 px-5 border-t border-white/[0.06] flex items-center justify-between gap-2 text-[11px]">
             <button
@@ -1009,29 +1025,11 @@ export default function App() {
                 className="flex items-center gap-1 shrink-0"
               >
                 <button
-                  onClick={() => {
-                    if (network && isHost && network.inviteTicket && showCanvasPane) {
-                      copyText("invite-plus", network.inviteTicket);
-                    } else if (network) {
-                      openCanvas("active", { kind: "room" });
-                    } else {
-                      openCanvas("host", { kind: "host" });
-                    }
-                  }}
+                  onClick={openNewHostForm}
                   className="w-6 h-6 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center text-zinc-200 transition-colors"
-                  title={
-                    !showCanvasPane
-                      ? "Open room panel"
-                      : network && isHost
-                        ? "Copy Invite"
-                        : "Host New Room"
-                  }
+                  title="Host New Room"
                 >
-                  {copiedKey === "invite-plus" ? (
-                    <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <IconPlus className="w-3.5 h-3.5" />
-                  )}
+                  <IconPlus className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => {
@@ -1052,7 +1050,7 @@ export default function App() {
             {listIsRightmost && windowControls}
           </div>
 
-          <div className="px-3 pb-3 space-y-1.5 overflow-y-auto flex-1 flex flex-col">
+          <FadeScroll className="px-3 pb-3 space-y-1.5 flex-1 flex flex-col">
             {nav === "active" && network && (
               <>
                 <button
@@ -1229,7 +1227,7 @@ export default function App() {
                 })}
               </>
             )}
-          </div>
+          </FadeScroll>
         </div>
 
         {showListPane && !listIsRightmost && (
@@ -1333,7 +1331,7 @@ export default function App() {
             {windowControls}
           </header>
 
-          <div className="flex-1 overflow-y-auto px-6 sm:px-9 pt-4 pb-10">
+          <FadeScroll className="flex-1 px-6 sm:px-9 pt-4 pb-10">
             <div
               key={focus.kind === "settings" ? `settings-${focus.tab}` : focus.kind}
               className={`${
@@ -2515,13 +2513,23 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "discord" && (
                 <div className="space-y-5">
-                  <div>
-                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
-                      Discord RPC
-                    </h1>
-                    <p className="text-[12px] text-zinc-400 mt-1">
-                      Show room activity on Discord and let friends join directly.
-                    </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                        Discord RPC
+                      </h1>
+                      <p className="text-[12px] text-zinc-400 mt-1">
+                        Show room activity on Discord and let friends join directly.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e1d22] border border-white/[0.08] text-[11px] text-zinc-300 shrink-0">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          state.discordStatus.connected ? "bg-emerald-400" : "bg-zinc-500"
+                        }`}
+                      />
+                      <span>{state.discordStatus.message}</span>
+                    </div>
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
@@ -2619,7 +2627,7 @@ export default function App() {
                           type="text"
                           value={discordAppIdDraft}
                           onChange={(e) => setDiscordAppIdDraft(e.target.value)}
-                          placeholder="123456789012345678"
+                          placeholder="1578037348434837524 (default)"
                           className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
@@ -2661,7 +2669,7 @@ export default function App() {
                 </div>
               )}
             </div>
-          </div>
+          </FadeScroll>
         </main>
       )}
 

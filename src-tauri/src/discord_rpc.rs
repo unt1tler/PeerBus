@@ -7,9 +7,42 @@ use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
+
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1578037348434837524";
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordRpcStatus {
+    pub connected: bool,
+    pub message: String,
+}
+
+impl Default for DiscordRpcStatus {
+    fn default() -> Self {
+        Self {
+            connected: false,
+            message: "Waiting for Discord...".into(),
+        }
+    }
+}
+
+pub fn resolve_client_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let candidate = if trimmed.is_empty() {
+        DEFAULT_DISCORD_CLIENT_ID
+    } else {
+        trimmed
+    };
+    if !candidate.is_empty() && candidate.bytes().all(|b| b.is_ascii_digit()) {
+        Some(candidate.to_owned())
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiscordRoomPresence {
@@ -273,7 +306,7 @@ struct DiscordPipe {
 impl DiscordPipe {
     fn connect() -> Option<Self> {
         for idx in 0..10 {
-            let path = format!(r"\\?\pipe\discord-ipc-{idx}");
+            let path = format!(r"\\.\pipe\discord-ipc-{idx}");
             if let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) {
                 return Some(Self { file });
             }
@@ -289,6 +322,42 @@ impl DiscordPipe {
         buf.extend_from_slice(&json_bytes);
         self.file.write_all(&buf)?;
         self.file.flush()?;
+        Ok(())
+    }
+
+    fn read_frame(&mut self) -> Result<(u32, Value), String> {
+        let mut header = [0u8; 8];
+        self.file
+            .read_exact(&mut header)
+            .map_err(|e| format!("Failed reading Discord IPC header: {e}"))?;
+        let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        if len > 1024 * 1024 {
+            return Err("Discord IPC frame exceeded size limit.".into());
+        }
+        let mut body = vec![0u8; len];
+        self.file
+            .read_exact(&mut body)
+            .map_err(|e| format!("Failed reading Discord IPC payload: {e}"))?;
+        let value = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+        Ok((opcode, value))
+    }
+
+    fn send_and_ack(&mut self, payload: &Value) -> Result<(), String> {
+        self.write_frame(1, payload)
+            .map_err(|e| format!("Failed sending Discord IPC frame: {e}"))?;
+        let (op, val) = self.read_frame()?;
+        if op == 2 {
+            return Err("Discord closed IPC connection.".into());
+        }
+        if val.get("evt").and_then(|v| v.as_str()) == Some("ERROR") {
+            let msg = val
+                .get("data")
+                .and_then(|d| d.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("Discord rejected request");
+            return Err(msg.to_owned());
+        }
         Ok(())
     }
 
@@ -398,7 +467,11 @@ fn build_set_activity_payload(state: &DiscordPresenceState) -> Value {
     })
 }
 
-pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPresenceState>) {
+pub fn spawn_discord_rpc_worker(
+    app: AppHandle,
+    rx: watch::Receiver<DiscordPresenceState>,
+    status: Arc<StdMutex<DiscordRpcStatus>>,
+) {
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     if !cli_args.is_empty() {
         let app_clone = app.clone();
@@ -415,6 +488,13 @@ pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPrese
 
     #[cfg(windows)]
     std::thread::spawn(move || {
+        let set_status = |connected: bool, message: String| {
+            if let Ok(mut g) = status.lock() {
+                g.connected = connected;
+                g.message = message;
+            }
+        };
+
         let mut pipe: Option<DiscordPipe> = None;
         let mut connected_app_id = String::new();
         let mut last_sent: Option<DiscordPresenceState> = None;
@@ -423,23 +503,31 @@ pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPrese
 
         loop {
             let current = rx.borrow().clone();
-            let app_id = current.app_id.trim().to_owned();
-            let active = current.enabled && !app_id.is_empty() && app_id.bytes().all(|b| b.is_ascii_digit());
-
-            if !active {
+            if !current.enabled {
                 if let Some(mut p) = pipe.take() {
                     let clear = json!({
                         "cmd": "SET_ACTIVITY",
-                        "args": { "pid": std::process::id() },
+                        "args": { "pid": std::process::id(), "activity": Value::Null },
                         "nonce": next_nonce(),
                     });
-                    let _ = p.write_frame(1, &clear);
+                    let _ = p.send_and_ack(&clear);
+                    let _ = p.write_frame(2, &json!({}));
                 }
                 last_sent = None;
                 connected_app_id.clear();
+                set_status(false, "Discord RPC is disabled.".into());
                 std::thread::sleep(Duration::from_millis(350));
                 continue;
             }
+
+            let Some(app_id) = resolve_client_id(&current.app_id) else {
+                pipe = None;
+                last_sent = None;
+                connected_app_id.clear();
+                set_status(false, "Invalid Discord Application ID.".into());
+                std::thread::sleep(Duration::from_millis(350));
+                continue;
+            };
 
             if registered_app_id != app_id {
                 register_discord_protocol(&app_id);
@@ -447,30 +535,52 @@ pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPrese
             }
 
             if connected_app_id != app_id {
-                pipe = None;
+                if let Some(mut old) = pipe.take() {
+                    let _ = old.write_frame(2, &json!({}));
+                }
                 last_sent = None;
             }
 
-            if pipe.is_none() && last_connect_attempt.elapsed() >= Duration::from_secs(3) {
+            if pipe.is_none() && last_connect_attempt.elapsed() >= Duration::from_secs(2) {
                 last_connect_attempt = Instant::now();
-                if let Some(mut new_pipe) = DiscordPipe::connect() {
-                    let hs = json!({ "v": 1, "client_id": app_id });
-                    if new_pipe.write_frame(0, &hs).is_ok() {
-                        std::thread::sleep(Duration::from_millis(120));
-                        while let Ok(Some((op, val))) = new_pipe.try_read_frame() {
-                            if op == 1 && val.get("evt").and_then(|v| v.as_str()) == Some("READY") {
-                                break;
+                match DiscordPipe::connect() {
+                    Some(mut new_pipe) => {
+                        let hs = json!({ "v": 1, "client_id": app_id });
+                        if let Err(err) = new_pipe.write_frame(0, &hs) {
+                            set_status(false, format!("Discord handshake write failed: {err}"));
+                        } else {
+                            match new_pipe.read_frame() {
+                                Ok((op, val))
+                                    if op != 2
+                                        && val.get("evt").and_then(|v| v.as_str()) != Some("ERROR") =>
+                                {
+                                    let sub = json!({
+                                        "cmd": "SUBSCRIBE",
+                                        "evt": "ACTIVITY_JOIN",
+                                        "nonce": next_nonce(),
+                                    });
+                                    let _ = new_pipe.send_and_ack(&sub);
+                                    connected_app_id = app_id.clone();
+                                    pipe = Some(new_pipe);
+                                    last_sent = None;
+                                    set_status(true, "Connected to Discord.".into());
+                                }
+                                Ok((_, val)) => {
+                                    let msg = val
+                                        .get("data")
+                                        .and_then(|d| d.get("message"))
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or("Discord rejected handshake.");
+                                    set_status(false, msg.to_owned());
+                                }
+                                Err(err) => {
+                                    set_status(false, err);
+                                }
                             }
                         }
-                        let sub = json!({
-                            "cmd": "SUBSCRIBE",
-                            "evt": "ACTIVITY_JOIN",
-                            "nonce": next_nonce(),
-                        });
-                        let _ = new_pipe.write_frame(1, &sub);
-                        connected_app_id = app_id.clone();
-                        pipe = Some(new_pipe);
-                        last_sent = None;
+                    }
+                    None => {
+                        set_status(false, "Discord desktop client not detected.".into());
                     }
                 }
             }
@@ -504,10 +614,18 @@ pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPrese
 
                 if !broken && last_sent.as_ref() != Some(&current) {
                     let payload = build_set_activity_payload(&current);
-                    if p.write_frame(1, &payload).is_err() {
-                        broken = true;
-                    } else {
-                        last_sent = Some(current);
+                    match p.send_and_ack(&payload) {
+                        Ok(()) => {
+                            last_sent = Some(current);
+                            set_status(true, "Connected to Discord.".into());
+                        }
+                        Err(err) => {
+                            set_status(false, format!("Discord rejected update: {err}"));
+                            last_sent = Some(current);
+                            if err.contains("closed") || err.contains("Failed reading") {
+                                broken = true;
+                            }
+                        }
                     }
                 }
 
@@ -515,6 +633,7 @@ pub fn spawn_discord_rpc_worker(app: AppHandle, rx: watch::Receiver<DiscordPrese
                     pipe = None;
                     connected_app_id.clear();
                     last_sent = None;
+                    set_status(false, "Reconnecting to Discord...".into());
                 }
             }
 
@@ -556,5 +675,35 @@ mod tests {
         assert_eq!(decoded.host_ed25519_pub, pub_key);
         assert_eq!(decoded.endpoints, ticket.endpoints);
         assert!(decoded.has_password);
+    }
+
+    #[test]
+    fn discord_default_client_id_and_payload() {
+        assert_eq!(resolve_client_id("").as_deref(), Some(DEFAULT_DISCORD_CLIENT_ID));
+        assert_eq!(resolve_client_id("  12345  ").as_deref(), Some("12345"));
+        assert_eq!(resolve_client_id("invalid_abc"), None);
+
+        let payload = build_set_activity_payload(&DiscordPresenceState {
+            enabled: true,
+            join_button: true,
+            app_id: String::new(),
+            title: "Hosting {room}".into(),
+            description: "Virtual LAN".into(),
+            image: "https://example.com/icon.png".into(),
+            room: Some(DiscordRoomPresence {
+                lobby_id: "pb-1".into(),
+                room_name: "Squad".into(),
+                player_count: 2,
+                max_players: 8,
+                join_secret: Some("pbj1:test".into()),
+            }),
+        });
+        let act = &payload["args"]["activity"];
+        assert_eq!(act["details"], "Hosting Squad");
+        assert_eq!(act["state"], "Virtual LAN");
+        assert_eq!(act["party"]["size"][0], 2);
+        assert_eq!(act["party"]["size"][1], 8);
+        assert_eq!(act["secrets"]["join"], "pbj1:test");
+        assert_eq!(act["assets"]["large_image"], "https://example.com/icon.png");
     }
 }

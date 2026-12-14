@@ -10,16 +10,16 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PeerBusState::load())
         .setup(|app| {
-            let discord_rx = {
+            let (discord_rx, discord_status) = {
                 let st = app.state::<PeerBusState>();
                 let guard = st.0.blocking_lock();
                 #[cfg(target_os = "windows")]
                 if let Some(window) = app.get_webview_window("main") {
                     apply_native_frosted_backdrop(&window, &guard.settings.backdrop_style);
                 }
-                guard.discord_tx.subscribe()
+                (guard.discord_tx.subscribe(), guard.discord_status.clone())
             };
-            discord_rpc::spawn_discord_rpc_worker(app.handle().clone(), discord_rx);
+            discord_rpc::spawn_discord_rpc_worker(app.handle().clone(), discord_rx, discord_status);
             Ok(())
         })
         .on_window_event(|window, event| {

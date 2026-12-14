@@ -93,10 +93,16 @@ export interface ActiveNetworkView {
   disconnectReason?: string | null;
 }
 
+export interface DiscordRpcStatus {
+  connected: boolean;
+  message: string;
+}
+
 export interface AppStateSnapshot {
   identity: IdentityView;
   settings: AppSettings;
   driver: DriverStatus;
   network?: ActiveNetworkView | null;
   recentRooms: RecentRoom[];
+  discordStatus: DiscordRpcStatus;
 }

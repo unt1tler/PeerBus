@@ -1,5 +1,5 @@
 use crate::discord_rpc::{
-    encode_discord_join_secret, DiscordPresenceState, DiscordRoomPresence,
+    encode_discord_join_secret, DiscordPresenceState, DiscordRoomPresence, DiscordRpcStatus,
 };
 use peerbus_node::{AppNicHandle, GuestHandle, HostHandle, InviteTicket};
 #[cfg(windows)]
@@ -11,6 +11,7 @@ use std::{
     fs,
     net::Ipv4Addr,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{watch, Mutex};
@@ -185,6 +186,7 @@ pub struct AppStateSnapshot {
     pub driver: DriverStatus,
     pub network: Option<ActiveNetworkView>,
     pub recent_rooms: Vec<RecentRoom>,
+    pub discord_status: DiscordRpcStatus,
 }
 
 pub struct HostRuntime {
@@ -220,6 +222,7 @@ pub struct InnerState {
     pub recent_rooms: Vec<RecentRoom>,
     pub session: ActiveSession,
     pub discord_tx: watch::Sender<DiscordPresenceState>,
+    pub discord_status: Arc<StdMutex<DiscordRpcStatus>>,
 }
 
 pub struct PeerBusState(pub Mutex<InnerState>);
@@ -248,6 +251,7 @@ impl PeerBusState {
         };
 
         let (discord_tx, _) = watch::channel(DiscordPresenceState::default());
+        let discord_status = Arc::new(StdMutex::new(DiscordRpcStatus::default()));
 
         let mut inner = InnerState {
             config_path,
@@ -256,6 +260,7 @@ impl PeerBusState {
             recent_rooms,
             session: ActiveSession::None,
             discord_tx,
+            discord_status,
         };
         inner.save_config();
         inner.publish_discord(None, None);
@@ -289,7 +294,7 @@ impl InnerState {
         entry.last_used_at = unix_now();
         self.recent_rooms.retain(|r| r.lobby_id != entry.lobby_id);
         self.recent_rooms.insert(0, entry);
-        self.recent_rooms.truncate(16);
+        self.recent_rooms.truncate(32);
         self.save_config();
     }
 
@@ -426,6 +431,12 @@ impl InnerState {
 
         self.publish_discord(network.as_ref(), join_secret);
 
+        let discord_status = self
+            .discord_status
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
         AppStateSnapshot {
             identity: IdentityView {
                 peer_id: self.identity.peer_id.0.clone(),
@@ -441,6 +452,7 @@ impl InnerState {
             },
             network,
             recent_rooms: self.recent_rooms.clone(),
+            discord_status,
         }
     }
 }
