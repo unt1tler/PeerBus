@@ -647,7 +647,7 @@ export default function App() {
     focus.kind === "settings" ? focus.tab : "identity";
 
   return (
-    <div className="relative h-screen w-screen flex overflow-hidden bg-[#222328]/45 text-zinc-100 select-none font-normal">
+    <div className="relative h-screen w-screen flex overflow-hidden bg-transparent text-zinc-100 select-none font-normal">
       <TopPillToast
         toast={toast}
         durationMs={state?.settings.toastDurationMs ?? 3500}
@@ -755,9 +755,9 @@ export default function App() {
               ? "none"
               : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`relative flex flex-col justify-between overflow-hidden ${
+        className={`relative flex flex-col justify-between ${
           navIsRightmost ? "flex-1 min-w-0" : "shrink-0"
-        } ${showNavPane ? "" : "pointer-events-none"}`}
+        } ${showNavPane ? "" : "overflow-hidden pointer-events-none"}`}
       >
         <div
           style={navIsRightmost ? undefined : { width: navWidth }}
@@ -985,9 +985,9 @@ export default function App() {
               ? "none"
               : "width 210ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`relative flex flex-col bg-black/[0.06] overflow-hidden ${
+        className={`relative flex flex-col bg-black/[0.06] ${
           listIsRightmost ? "flex-1 min-w-0" : "shrink-0"
-        } ${showListPane ? "" : "pointer-events-none"}`}
+        } ${showListPane ? "" : "overflow-hidden pointer-events-none"}`}
       >
         <div
           style={listIsRightmost ? undefined : { width: listWidth }}
