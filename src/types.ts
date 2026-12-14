@@ -10,6 +10,12 @@ export interface AppSettings {
   backdropStyle: "mica" | "acrylic" | string;
   toastEnabled: boolean;
   toastDurationMs: number;
+  discordRpcEnabled: boolean;
+  discordJoinButton: boolean;
+  discordAppId: string;
+  discordTitle: string;
+  discordDescription: string;
+  discordImage: string;
 }
 
 export interface RecentRoom {

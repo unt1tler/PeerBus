@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import {
@@ -46,7 +47,7 @@ import type {
 } from "./types";
 
 type NavSection = "active" | "host" | "join" | "recent" | "settings";
-type SettingsTab = "identity" | "driver" | "network" | "appearance";
+type SettingsTab = "identity" | "driver" | "network" | "appearance" | "discord";
 type CanvasFocus =
   | { kind: "room" }
   | { kind: "peer"; peerId: string }
@@ -59,6 +60,7 @@ type ModalPrompt =
   | { kind: "kick"; peer: ConnectedPeerInfo }
   | { kind: "block"; peer: ConnectedPeerInfo }
   | { kind: "regenIdentity" }
+  | { kind: "discordPassword"; inviteCode: string; lobbyId: string }
   | null;
 
 const MAX_PEERS_OPTIONS = [
@@ -87,6 +89,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; subtitle: string }[] = [
   { id: "driver", label: "Adapter & Driver", subtitle: "Wintun DLL, adapter metric, firewall" },
   { id: "network", label: "Network & NAT", subtitle: "UPnP, STUN, UDP port, defaults" },
   { id: "appearance", label: "Appearance & Toasts", subtitle: "Backdrop blur, notifications" },
+  { id: "discord", label: "Discord RPC", subtitle: "Join button, title, description, image" },
 ];
 
 function formatBytes(bytes: number): string {
@@ -110,6 +113,12 @@ function formatNatPath(path: ConnectedPeerInfo["natPath"]): string {
   }
 }
 
+function BtnSpinner() {
+  return (
+    <span className="w-3 h-3 rounded-full border-[1.5px] border-current/25 border-t-current animate-spin shrink-0" />
+  );
+}
+
 export default function App() {
   const [state, setState] = useState<AppStateSnapshot | null>(null);
   const [nav, setNav] = useState<NavSection>("host");
@@ -124,6 +133,9 @@ export default function App() {
 
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const [doneKey, setDoneKey] = useState<string | null>(null);
+  const [stoppingRoom, setStoppingRoom] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [modalPrompt, setModalPrompt] = useState<ModalPrompt>(null);
@@ -155,6 +167,10 @@ export default function App() {
   const [bindPortDraft, setBindPortDraft] = useState("0");
   const [adapterNameDraft, setAdapterNameDraft] = useState("PeerBus");
   const [metricDraft, setMetricDraft] = useState("5");
+  const [discordAppIdDraft, setDiscordAppIdDraft] = useState("");
+  const [discordTitleDraft, setDiscordTitleDraft] = useState("Hosting in PeerBus");
+  const [discordDescDraft, setDiscordDescDraft] = useState("Private virtual LAN");
+  const [discordImageDraft, setDiscordImageDraft] = useState("");
   const [downloadingWintun, setDownloadingWintun] = useState(false);
   const initializedDrafts = useRef(false);
   const toastCounter = useRef(1);
@@ -197,7 +213,56 @@ export default function App() {
     setAdapterNameDraft(state.settings.adapterName);
     setMetricDraft(String(state.settings.interfaceMetric));
     setHostMaxPlayers(state.settings.defaultMaxPlayers);
+    setDiscordAppIdDraft(state.settings.discordAppId);
+    setDiscordTitleDraft(state.settings.discordTitle);
+    setDiscordDescDraft(state.settings.discordDescription);
+    setDiscordImageDraft(state.settings.discordImage);
   }, [state]);
+
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea")) return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
+  const discordJoinHandlerRef = useRef<
+    (payload: {
+      inviteCode: string;
+      lobbyId: string;
+      lobbyName: string;
+      hasPassword: boolean;
+    }) => void
+  >(() => {});
+  discordJoinHandlerRef.current = ({ inviteCode, lobbyId, hasPassword }) => {
+    if (hasPassword) {
+      setModalPrompt({ kind: "discordPassword", inviteCode, lobbyId });
+      return;
+    }
+    void (async () => {
+      const next = await runAction(() => api.joinLobby(inviteCode, null));
+      if (next?.network) {
+        openCanvas("active", { kind: "room" });
+      }
+    })();
+  };
+
+  useEffect(() => {
+    const unlistenPromise = listen<{
+      inviteCode: string;
+      lobbyId: string;
+      lobbyName: string;
+      hasPassword: boolean;
+    }>("discord-join", (event) => {
+      discordJoinHandlerRef.current(event.payload);
+    });
+    return () => {
+      void unlistenPromise.then((unlisten) => unlisten());
+    };
+  }, []);
 
   const network = state?.network ?? null;
   const isHost = network?.mode === "host";
@@ -350,36 +415,75 @@ export default function App() {
     }, 1400);
   };
 
-  const runAction = async (fn: () => Promise<AppStateSnapshot>) => {
+  const markDone = (key: string) => {
+    setDoneKey(key);
+    window.setTimeout(() => {
+      setDoneKey((curr) => (curr === key ? null : curr));
+    }, 1400);
+  };
+
+  const runAction = async (
+    fn: () => Promise<AppStateSnapshot>,
+    actionKey?: string,
+    doneActionKey?: string,
+  ) => {
     setBusy(true);
+    if (actionKey) setPendingKey(actionKey);
     try {
       const next = await fn();
       setState(next);
+      if (doneActionKey) markDone(doneActionKey);
       return next;
     } catch (e) {
       notify("error", typeof e === "string" ? e : String(e));
       return null;
     } finally {
       setBusy(false);
+      setPendingKey(null);
     }
   };
 
-  const patchSettings = async (patch: Partial<AppSettings>) => {
+  const handleStopNetwork = async () => {
+    setStoppingRoom(true);
+    setPendingKey("stop");
+    setBusy(true);
+    try {
+      const [next] = await Promise.all([
+        api.leaveNetwork(),
+        new Promise((resolve) => window.setTimeout(resolve, 180)),
+      ]);
+      setState(next);
+    } catch (e) {
+      notify("error", typeof e === "string" ? e : String(e));
+    } finally {
+      setStoppingRoom(false);
+      setBusy(false);
+      setPendingKey(null);
+    }
+  };
+
+  const patchSettings = async (
+    patch: Partial<AppSettings>,
+    actionKey?: string,
+    doneActionKey?: string,
+  ) => {
     if (!state) return;
     const next: AppSettings = { ...state.settings, ...patch };
-    await runAction(() => api.updateSettings(next));
+    return runAction(() => api.updateSettings(next), actionKey, doneActionKey);
   };
 
   const handleHost = async (e: React.FormEvent) => {
     e.preventDefault();
-    const next = await runAction(() =>
-      api.hostLobby(
-        hostName,
-        hostPassword.trim() ? hostPassword : null,
-        hostMaxPlayers,
-        hostWhitelistOnly,
-        hostEditingLobbyId,
-      ),
+    const next = await runAction(
+      () =>
+        api.hostLobby(
+          hostName,
+          hostPassword.trim() ? hostPassword : null,
+          hostMaxPlayers,
+          hostWhitelistOnly,
+          hostEditingLobbyId,
+        ),
+      "host",
     );
     if (next?.network) {
       setHostEditingLobbyId(null);
@@ -388,13 +492,16 @@ export default function App() {
   };
 
   const handleSaveHostSetup = async () => {
-    const next = await runAction(() =>
-      api.saveHostedRoom(
-        hostEditingLobbyId,
-        hostName,
-        hostMaxPlayers,
-        hostWhitelistOnly,
-      ),
+    const next = await runAction(
+      () =>
+        api.saveHostedRoom(
+          hostEditingLobbyId,
+          hostName,
+          hostMaxPlayers,
+          hostWhitelistOnly,
+        ),
+      "save-host-setup",
+      "save-host-setup",
     );
     if (next) {
       notify("info", "Room saved");
@@ -407,8 +514,9 @@ export default function App() {
       notify("error", "Paste an invite code first.");
       return;
     }
-    const next = await runAction(() =>
-      api.joinLobby(joinInvite.trim(), joinPassword.trim() ? joinPassword : null),
+    const next = await runAction(
+      () => api.joinLobby(joinInvite.trim(), joinPassword.trim() ? joinPassword : null),
+      "join",
     );
     if (next?.network) {
       openCanvas("active", { kind: "room" });
@@ -581,21 +689,23 @@ export default function App() {
         )}
         onStartHost={(room) => {
           void (async () => {
-            const next = await runAction(() =>
-              api.hostLobby(
-                room.name,
-                null,
-                room.maxPlayers ?? hostMaxPlayers,
-                room.whitelistOnly ?? false,
-                room.lobbyId,
-              ),
+            const next = await runAction(
+              () =>
+                api.hostLobby(
+                  room.name,
+                  null,
+                  room.maxPlayers ?? hostMaxPlayers,
+                  room.whitelistOnly ?? false,
+                  room.lobbyId,
+                ),
+              "host",
             );
             if (next?.network) {
               openCanvas("active", { kind: "room" });
             }
           })();
         }}
-        onStopHost={() => void runAction(api.leaveNetwork)}
+        onStopHost={() => void handleStopNetwork()}
         onEditOrOpen={loadRecentRoom}
         onToggleSave={(room) =>
           void runAction(() => api.setRoomSaved(room.lobbyId, !room.saved))
@@ -1198,11 +1308,23 @@ export default function App() {
                   )}
                   <button
                     disabled={busy}
-                    onClick={() => void runAction(api.leaveNetwork)}
-                    className="px-2 py-1 rounded-md text-zinc-400 hover:text-[#fca5a5] hover:bg-[#452227] transition-colors flex items-center gap-1 shrink-0"
+                    onClick={() => void handleStopNetwork()}
+                    className={`px-2 py-1 rounded-md transition-all flex items-center gap-1.5 shrink-0 active:scale-[0.97] disabled:cursor-not-allowed ${
+                      pendingKey === "stop"
+                        ? "text-[#fca5a5] bg-[#452227]"
+                        : "text-zinc-400 hover:text-[#fca5a5] hover:bg-[#452227]"
+                    }`}
                   >
-                    <IconPower className="w-3 h-3" />
-                    <span>{isHost ? "Stop" : "Leave"}</span>
+                    {pendingKey === "stop" ? <BtnSpinner /> : <IconPower className="w-3 h-3" />}
+                    <span>
+                      {pendingKey === "stop"
+                        ? isHost
+                          ? "Stopping..."
+                          : "Leaving..."
+                        : isHost
+                          ? "Stop"
+                          : "Leave"}
+                    </span>
                   </button>
                 </div>
               )}
@@ -1214,7 +1336,13 @@ export default function App() {
           <div className="flex-1 overflow-y-auto px-6 sm:px-9 pt-4 pb-10">
             <div
               key={focus.kind === "settings" ? `settings-${focus.tab}` : focus.kind}
-              className="panel-enter w-full max-w-[520px] space-y-5"
+              className={`${
+                stoppingRoom
+                  ? "panel-exit"
+                  : focus.kind === "room"
+                    ? "panel-stage-in"
+                    : "panel-enter"
+              } w-full max-w-[520px] space-y-5`}
             >
               {focus.kind === "host" && (
                 <form onSubmit={handleHost} className="space-y-4">
@@ -1307,16 +1435,27 @@ export default function App() {
                       type="button"
                       disabled={busy}
                       onClick={() => void handleSaveHostSetup()}
-                      className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.11] text-zinc-200 text-[12px] disabled:opacity-50 transition-colors"
+                      className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.11] text-zinc-200 text-[12px] inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                     >
-                      Save Room
+                      {pendingKey === "save-host-setup" && <BtnSpinner />}
+                      {doneKey === "save-host-setup" && (
+                        <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      <span>
+                        {pendingKey === "save-host-setup"
+                          ? "Saving..."
+                          : doneKey === "save-host-setup"
+                            ? "Saved"
+                            : "Save Room"}
+                      </span>
                     </button>
                     <button
                       type="submit"
                       disabled={busy}
-                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] inline-flex items-center gap-1.5 disabled:opacity-60 active:scale-[0.98] transition-all"
                     >
-                      {busy ? "Starting..." : "Create Room"}
+                      {pendingKey === "host" && <BtnSpinner />}
+                      <span>{pendingKey === "host" ? "Starting..." : "Create Room"}</span>
                     </button>
                   </div>
                 </form>
@@ -1362,9 +1501,10 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={busy}
-                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] disabled:opacity-50 transition-colors"
+                      className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] inline-flex items-center gap-1.5 disabled:opacity-60 active:scale-[0.98] transition-all"
                     >
-                      {busy ? "Connecting..." : "Join Room"}
+                      {pendingKey === "join" && <BtnSpinner />}
+                      <span>{pendingKey === "join" ? "Connecting..." : "Join Room"}</span>
                     </button>
                   </div>
                 </form>
@@ -1408,29 +1548,41 @@ export default function App() {
                           disabled={busy}
                           onClick={() => {
                             void (async () => {
-                              const next = await runAction(() =>
-                                savedEntry
-                                  ? api.setRoomSaved(network.lobbyInfo.lobbyId, !isSaved)
-                                  : api.saveHostedRoom(
-                                      network.lobbyInfo.lobbyId,
-                                      network.roomName,
-                                      network.lobbyInfo.maxPlayers,
-                                      network.lobbyInfo.whitelistOnly,
-                                    ),
+                              const next = await runAction(
+                                () =>
+                                  savedEntry
+                                    ? api.setRoomSaved(network.lobbyInfo.lobbyId, !isSaved)
+                                    : api.saveHostedRoom(
+                                        network.lobbyInfo.lobbyId,
+                                        network.roomName,
+                                        network.lobbyInfo.maxPlayers,
+                                        network.lobbyInfo.whitelistOnly,
+                                      ),
+                                "save-room",
                               );
                               if (next) {
                                 notify("info", isSaved ? "Removed from saved rooms" : "Room saved");
                               }
                             })();
                           }}
-                          className={`h-[28px] px-3 rounded-[7px] text-[12px] shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                          className={`h-[28px] px-3 rounded-[7px] text-[12px] shrink-0 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all ${
                             isSaved
                               ? "bg-white/[0.12] text-white hover:bg-white/[0.16]"
                               : "bg-white/[0.06] text-zinc-200 hover:bg-white/[0.11]"
                           }`}
                         >
-                          {isSaved && <IconCheck className="w-3.5 h-3.5 text-emerald-400" />}
-                          <span>{isSaved ? "Saved" : "Save Room"}</span>
+                          {pendingKey === "save-room" ? (
+                            <BtnSpinner />
+                          ) : (
+                            isSaved && <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          <span>
+                            {pendingKey === "save-room"
+                              ? "Saving..."
+                              : isSaved
+                                ? "Saved"
+                                : "Save Room"}
+                          </span>
                         </button>
                       );
                     })()}
@@ -1678,25 +1830,42 @@ export default function App() {
                           className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                         <button
+                          disabled={busy}
                           onClick={() => {
-                            void runAction(async () => {
-                              const res = await api.hostSetPassword(
-                                newRoomPassword.trim() ? newRoomPassword : null,
-                              );
-                              setNewRoomPassword("");
-                              return res;
-                            });
+                            void runAction(
+                              async () => {
+                                const res = await api.hostSetPassword(
+                                  newRoomPassword.trim() ? newRoomPassword : null,
+                                );
+                                setNewRoomPassword("");
+                                return res;
+                              },
+                              "pwd-update",
+                              "pwd-update",
+                            );
                           }}
-                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          Update
+                          {pendingKey === "pwd-update" && <BtnSpinner />}
+                          {doneKey === "pwd-update" && <IconCheck className="w-3.5 h-3.5" />}
+                          <span>
+                            {pendingKey === "pwd-update"
+                              ? "Updating..."
+                              : doneKey === "pwd-update"
+                                ? "Updated"
+                                : "Update"}
+                          </span>
                         </button>
                         {network.lobbyInfo.hasPassword && (
                           <button
-                            onClick={() => void runAction(() => api.hostSetPassword(null))}
-                            className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction(() => api.hostSetPassword(null), "pwd-clear")
+                            }
+                            className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                           >
-                            Clear
+                            {pendingKey === "pwd-clear" && <BtnSpinner />}
+                            <span>{pendingKey === "pwd-clear" ? "Clearing..." : "Clear"}</span>
                           </button>
                         )}
                       </div>
@@ -1708,22 +1877,29 @@ export default function App() {
                         <div className="text-xs text-zinc-400">Stop new joins</div>
                       </div>
                       <button
+                        disabled={busy}
                         onClick={() =>
-                          void runAction(() => api.hostSetLocked(!network.lobbyInfo.locked))
+                          void runAction(
+                            () => api.hostSetLocked(!network.lobbyInfo.locked),
+                            "lock-room",
+                          )
                         }
-                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                        className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 disabled:opacity-50 active:scale-[0.98] transition-all"
                       >
-                        {network.lobbyInfo.locked ? (
-                          <>
-                            <IconLock className="w-3.5 h-3.5" />
-                            <span>Locked</span>
-                          </>
+                        {pendingKey === "lock-room" ? (
+                          <BtnSpinner />
+                        ) : network.lobbyInfo.locked ? (
+                          <IconLock className="w-3.5 h-3.5" />
                         ) : (
-                          <>
-                            <IconUnlock className="w-3.5 h-3.5" />
-                            <span>Unlocked</span>
-                          </>
+                          <IconUnlock className="w-3.5 h-3.5" />
                         )}
+                        <span>
+                          {pendingKey === "lock-room"
+                            ? "Updating..."
+                            : network.lobbyInfo.locked
+                              ? "Locked"
+                              : "Unlocked"}
+                        </span>
                       </button>
                     </div>
 
@@ -1761,17 +1937,32 @@ export default function App() {
                         className="flex-1 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                       <button
+                        disabled={busy}
                         onClick={() => {
                           if (!whitelistInput.trim()) return;
-                          void runAction(async () => {
-                            const res = await api.hostAddWhitelist(whitelistInput.trim());
-                            setWhitelistInput("");
-                            return res;
-                          });
+                          void runAction(
+                            async () => {
+                              const res = await api.hostAddWhitelist(whitelistInput.trim());
+                              setWhitelistInput("");
+                              return res;
+                            },
+                            "wl-add",
+                            "wl-add",
+                          );
                         }}
-                        className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200"
+                        className="h-[30px] px-3.5 rounded-[7px] bg-white/[0.07] hover:bg-white/[0.12] text-xs text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                       >
-                        Add
+                        {pendingKey === "wl-add" && <BtnSpinner />}
+                        {doneKey === "wl-add" && (
+                          <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        )}
+                        <span>
+                          {pendingKey === "wl-add"
+                            ? "Adding..."
+                            : doneKey === "wl-add"
+                              ? "Added"
+                              : "Add"}
+                        </span>
                       </button>
                     </div>
                     {network.whitelist.map((pid) => (
@@ -1781,10 +1972,13 @@ export default function App() {
                       >
                         <span className="font-mono text-zinc-300 truncate">{pid}</span>
                         <button
-                          onClick={() => void runAction(() => api.hostRemoveWhitelist(pid))}
-                          className="text-zinc-500 hover:text-zinc-200 shrink-0"
+                          disabled={busy}
+                          onClick={() =>
+                            void runAction(() => api.hostRemoveWhitelist(pid), `wl-rm-${pid}`)
+                          }
+                          className="text-zinc-500 hover:text-zinc-200 shrink-0 disabled:opacity-50"
                         >
-                          Remove
+                          {pendingKey === `wl-rm-${pid}` ? "Removing..." : "Remove"}
                         </button>
                       </div>
                     ))}
@@ -1805,12 +1999,21 @@ export default function App() {
                             <div className="font-mono text-zinc-500 truncate">{entry.peerId}</div>
                           </div>
                           <button
+                            disabled={busy}
                             onClick={() =>
-                              void runAction(() => api.hostUnblockPeer(entry.peerId))
+                              void runAction(
+                                () => api.hostUnblockPeer(entry.peerId),
+                                `unblock-${entry.peerId}`,
+                              )
                             }
-                            className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 shrink-0"
+                            className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 shrink-0 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                           >
-                            Unblock
+                            {pendingKey === `unblock-${entry.peerId}` && <BtnSpinner />}
+                            <span>
+                              {pendingKey === `unblock-${entry.peerId}`
+                                ? "Unblocking..."
+                                : "Unblock"}
+                            </span>
                           </button>
                         </div>
                       ))
@@ -1844,12 +2047,25 @@ export default function App() {
                           className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
+                          disabled={busy}
                           onClick={() =>
-                            void runAction(() => api.updateDisplayName(displayNameDraft))
+                            void runAction(
+                              () => api.updateDisplayName(displayNameDraft),
+                              "save-name",
+                              "save-name",
+                            )
                           }
-                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs"
+                          className="h-[30px] px-3 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          Save
+                          {pendingKey === "save-name" && <BtnSpinner />}
+                          {doneKey === "save-name" && <IconCheck className="w-3.5 h-3.5" />}
+                          <span>
+                            {pendingKey === "save-name"
+                              ? "Saving..."
+                              : doneKey === "save-name"
+                                ? "Saved"
+                                : "Save"}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -1918,11 +2134,16 @@ export default function App() {
                       </div>
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => void runAction(api.pickWintunDll)}
-                          className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                          disabled={busy}
+                          onClick={() => void runAction(api.pickWintunDll, "wintun-browse")}
+                          className="h-[30px] inline-flex items-center gap-1.5 px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          <IconFolder className="w-3.5 h-3.5" />
-                          <span>Browse</span>
+                          {pendingKey === "wintun-browse" ? (
+                            <BtnSpinner />
+                          ) : (
+                            <IconFolder className="w-3.5 h-3.5" />
+                          )}
+                          <span>{pendingKey === "wintun-browse" ? "Opening..." : "Browse"}</span>
                         </button>
                         <button
                           disabled={downloadingWintun}
@@ -1966,12 +2187,27 @@ export default function App() {
                           className="w-32 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
+                          disabled={busy}
                           onClick={() =>
-                            void patchSettings({ adapterName: adapterNameDraft })
+                            void patchSettings(
+                              { adapterName: adapterNameDraft },
+                              "save-adapter",
+                              "save-adapter",
+                            )
                           }
-                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          Apply
+                          {pendingKey === "save-adapter" && <BtnSpinner />}
+                          {doneKey === "save-adapter" && (
+                            <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          <span>
+                            {pendingKey === "save-adapter"
+                              ? "Applying..."
+                              : doneKey === "save-adapter"
+                                ? "Applied"
+                                : "Apply"}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -1993,17 +2229,32 @@ export default function App() {
                           className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
+                          disabled={busy}
                           onClick={() =>
-                            void patchSettings({
-                              interfaceMetric: Math.max(
-                                1,
-                                Math.min(999, Number(metricDraft) || 5),
-                              ),
-                            })
+                            void patchSettings(
+                              {
+                                interfaceMetric: Math.max(
+                                  1,
+                                  Math.min(999, Number(metricDraft) || 5),
+                                ),
+                              },
+                              "save-metric",
+                              "save-metric",
+                            )
                           }
-                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          Apply
+                          {pendingKey === "save-metric" && <BtnSpinner />}
+                          {doneKey === "save-metric" && (
+                            <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          <span>
+                            {pendingKey === "save-metric"
+                              ? "Applying..."
+                              : doneKey === "save-metric"
+                                ? "Applied"
+                                : "Apply"}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -2094,17 +2345,32 @@ export default function App() {
                           className="w-20 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
+                          disabled={busy}
                           onClick={() =>
-                            void patchSettings({
-                              bindPort: Math.max(
-                                0,
-                                Math.min(65535, Number(bindPortDraft) || 0),
-                              ),
-                            })
+                            void patchSettings(
+                              {
+                                bindPort: Math.max(
+                                  0,
+                                  Math.min(65535, Number(bindPortDraft) || 0),
+                                ),
+                              },
+                              "save-port",
+                              "save-port",
+                            )
                           }
-                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200"
+                          className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
                         >
-                          Apply
+                          {pendingKey === "save-port" && <BtnSpinner />}
+                          {doneKey === "save-port" && (
+                            <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                          <span>
+                            {pendingKey === "save-port"
+                              ? "Applying..."
+                              : doneKey === "save-port"
+                                ? "Applied"
+                                : "Apply"}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -2224,12 +2490,172 @@ export default function App() {
                       </div>
                       <button
                         type="button"
-                        disabled={state.recentRooms.length === 0}
-                        onClick={() => void runAction(api.clearRecentRooms)}
-                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 disabled:opacity-40"
+                        disabled={busy || state.recentRooms.length === 0}
+                        onClick={() =>
+                          void runAction(api.clearRecentRooms, "clear-history", "clear-history")
+                        }
+                        className="h-[30px] px-3 rounded-[7px] bg-white/[0.06] hover:bg-white/[0.1] text-xs text-zinc-200 inline-flex items-center gap-1.5 disabled:opacity-40 active:scale-[0.98] transition-all"
                       >
-                        Clear History
+                        {pendingKey === "clear-history" && <BtnSpinner />}
+                        {doneKey === "clear-history" && (
+                          <IconCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        )}
+                        <span>
+                          {pendingKey === "clear-history"
+                            ? "Clearing..."
+                            : doneKey === "clear-history"
+                              ? "Cleared"
+                              : "Clear History"}
+                        </span>
                       </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {focus.kind === "settings" && state && focus.tab === "discord" && (
+                <div className="space-y-5">
+                  <div>
+                    <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                      Discord RPC
+                    </h1>
+                    <p className="text-[12px] text-zinc-400 mt-1">
+                      Show room activity on Discord and let friends join directly.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-white/[0.06] text-[12.5px]">
+                    <div
+                      onClick={() =>
+                        void patchSettings({
+                          discordRpcEnabled: !state.settings.discordRpcEnabled,
+                        })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">Enable Discord RPC</div>
+                        <div className="text-xs text-zinc-400">
+                          Broadcast presence to local Discord client
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={state.settings.discordRpcEnabled}
+                        onChange={(val) => void patchSettings({ discordRpcEnabled: val })}
+                      />
+                    </div>
+
+                    <div
+                      onClick={() =>
+                        void patchSettings({
+                          discordJoinButton: !state.settings.discordJoinButton,
+                        })
+                      }
+                      className="py-3 flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-zinc-100">Join Room Button</div>
+                        <div className="text-xs text-zinc-400">
+                          Allow friends to click Join in Discord to connect
+                        </div>
+                      </div>
+                      <CustomCheckbox
+                        checked={state.settings.discordJoinButton}
+                        onChange={(val) => void patchSettings({ discordJoinButton: val })}
+                      />
+                    </div>
+
+                    <div className="py-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-[110px]">
+                          <div className="text-zinc-100">Title</div>
+                          <div className="text-xs text-zinc-400">Top presence line</div>
+                        </div>
+                        <input
+                          type="text"
+                          value={discordTitleDraft}
+                          onChange={(e) => setDiscordTitleDraft(e.target.value)}
+                          placeholder="Hosting in PeerBus"
+                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-[110px]">
+                          <div className="text-zinc-100">Description</div>
+                          <div className="text-xs text-zinc-400">Second presence line</div>
+                        </div>
+                        <input
+                          type="text"
+                          value={discordDescDraft}
+                          onChange={(e) => setDiscordDescDraft(e.target.value)}
+                          placeholder="Private virtual LAN"
+                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-[110px]">
+                          <div className="text-zinc-100">Image</div>
+                          <div className="text-xs text-zinc-400">Image URL or asset key</div>
+                        </div>
+                        <input
+                          type="text"
+                          value={discordImageDraft}
+                          onChange={(e) => setDiscordImageDraft(e.target.value)}
+                          placeholder="https://... or asset key"
+                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-[110px]">
+                          <div className="text-zinc-100">Discord App ID</div>
+                          <div className="text-xs text-zinc-400">
+                            Client ID from Discord Developer Portal
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={discordAppIdDraft}
+                          onChange={(e) => setDiscordAppIdDraft(e.target.value)}
+                          placeholder="123456789012345678"
+                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        />
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            void (async () => {
+                              const next = await patchSettings(
+                                {
+                                  discordAppId: discordAppIdDraft,
+                                  discordTitle: discordTitleDraft,
+                                  discordDescription: discordDescDraft,
+                                  discordImage: discordImageDraft,
+                                },
+                                "save-discord",
+                                "save-discord",
+                              );
+                              if (next) notify("info", "Discord RPC updated");
+                            })();
+                          }}
+                          className="h-[30px] px-3.5 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-xs inline-flex items-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition-all"
+                        >
+                          {pendingKey === "save-discord" && <BtnSpinner />}
+                          {doneKey === "save-discord" && <IconCheck className="w-3.5 h-3.5" />}
+                          <span>
+                            {pendingKey === "save-discord"
+                              ? "Saving..."
+                              : doneKey === "save-discord"
+                                ? "Saved"
+                                : "Save"}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2246,24 +2672,38 @@ export default function App() {
             ? `Block ${modalPrompt.peer.displayName}`
             : modalPrompt?.kind === "kick"
               ? `Kick ${modalPrompt.peer.displayName}`
-              : "Regenerate Peer ID"
+              : modalPrompt?.kind === "discordPassword"
+                ? "Enter Room Password"
+                : "Regenerate Peer ID"
         }
         description={
           modalPrompt?.kind === "block"
             ? "Removes this peer immediately and prevents them from rejoining this room."
             : modalPrompt?.kind === "kick"
               ? "Disconnects this peer from the current session."
-              : "Creates a new Ed25519 keypair and closes any active room. You will need to be re-added to whitelists."
+              : modalPrompt?.kind === "discordPassword"
+                ? `Room ${modalPrompt.lobbyId} requires a password to join.`
+                : "Creates a new Ed25519 keypair and closes any active room. You will need to be re-added to whitelists."
         }
         confirmLabel={
           modalPrompt?.kind === "block"
             ? "Block Peer"
             : modalPrompt?.kind === "kick"
               ? "Kick Peer"
-              : "Regenerate"
+              : modalPrompt?.kind === "discordPassword"
+                ? "Join Room"
+                : "Regenerate"
         }
         danger={modalPrompt?.kind === "block"}
-        withInput={modalPrompt?.kind === "kick" || modalPrompt?.kind === "block"}
+        withInput={
+          modalPrompt?.kind === "kick" ||
+          modalPrompt?.kind === "block" ||
+          modalPrompt?.kind === "discordPassword"
+        }
+        inputType={modalPrompt?.kind === "discordPassword" ? "password" : "text"}
+        placeholder={
+          modalPrompt?.kind === "discordPassword" ? "Room password" : "Reason (optional)"
+        }
         onCancel={() => setModalPrompt(null)}
         onConfirm={(value) => {
           const prompt = modalPrompt;
@@ -2271,6 +2711,17 @@ export default function App() {
           if (!prompt) return;
           if (prompt.kind === "regenIdentity") {
             void runAction(api.regenerateIdentity);
+            return;
+          }
+          if (prompt.kind === "discordPassword") {
+            void (async () => {
+              const next = await runAction(() =>
+                api.joinLobby(prompt.inviteCode, value || null),
+              );
+              if (next?.network) {
+                openCanvas("active", { kind: "room" });
+              }
+            })();
             return;
           }
           void runAction(() =>

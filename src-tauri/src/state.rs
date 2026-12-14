@@ -1,4 +1,7 @@
-use peerbus_node::{AppNicHandle, GuestHandle, HostHandle};
+use crate::discord_rpc::{
+    encode_discord_join_secret, DiscordPresenceState, DiscordRoomPresence,
+};
+use peerbus_node::{AppNicHandle, GuestHandle, HostHandle, InviteTicket};
 #[cfg(windows)]
 use peerbus_node::WintunNic;
 use peerbus_proto::identity::{PeerIdentity, SavedIdentity};
@@ -10,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +37,18 @@ pub struct AppSettings {
     pub toast_enabled: bool,
     #[serde(default = "default_toast_duration")]
     pub toast_duration_ms: u32,
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
+    #[serde(default = "default_true")]
+    pub discord_join_button: bool,
+    #[serde(default)]
+    pub discord_app_id: String,
+    #[serde(default = "default_discord_title")]
+    pub discord_title: String,
+    #[serde(default = "default_discord_desc")]
+    pub discord_description: String,
+    #[serde(default)]
+    pub discord_image: String,
 }
 
 fn default_adapter_name() -> String {
@@ -60,6 +75,14 @@ fn default_toast_duration() -> u32 {
     3500
 }
 
+fn default_discord_title() -> String {
+    "Hosting in PeerBus".into()
+}
+
+fn default_discord_desc() -> String {
+    "Private virtual LAN".into()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -74,6 +97,12 @@ impl Default for AppSettings {
             backdrop_style: default_backdrop_style(),
             toast_enabled: true,
             toast_duration_ms: default_toast_duration(),
+            discord_rpc_enabled: true,
+            discord_join_button: true,
+            discord_app_id: String::new(),
+            discord_title: default_discord_title(),
+            discord_description: default_discord_desc(),
+            discord_image: String::new(),
         }
     }
 }
@@ -175,6 +204,7 @@ pub struct GuestRuntime {
     pub nic_mode: NicMode,
     pub nic_note: Option<String>,
     pub room_name: String,
+    pub invite_ticket: Option<InviteTicket>,
 }
 
 pub enum ActiveSession {
@@ -189,6 +219,7 @@ pub struct InnerState {
     pub settings: AppSettings,
     pub recent_rooms: Vec<RecentRoom>,
     pub session: ActiveSession,
+    pub discord_tx: watch::Sender<DiscordPresenceState>,
 }
 
 pub struct PeerBusState(pub Mutex<InnerState>);
@@ -216,14 +247,18 @@ impl PeerBusState {
             ),
         };
 
+        let (discord_tx, _) = watch::channel(DiscordPresenceState::default());
+
         let mut inner = InnerState {
             config_path,
             identity,
             settings,
             recent_rooms,
             session: ActiveSession::None,
+            discord_tx,
         };
         inner.save_config();
+        inner.publish_discord(None, None);
         Self(Mutex::new(inner))
     }
 }
@@ -277,6 +312,27 @@ impl InnerState {
                 }
             }
         }
+        self.publish_discord(None, None);
+    }
+
+    pub fn publish_discord(&self, network: Option<&ActiveNetworkView>, join_secret: Option<String>) {
+        let room = network.filter(|n| n.is_connected).map(|n| DiscordRoomPresence {
+            lobby_id: n.lobby_info.lobby_id.clone(),
+            room_name: n.room_name.clone(),
+            player_count: n.peers.len().max(1) as u16,
+            max_players: n.lobby_info.max_players,
+            join_secret,
+        });
+        let next = DiscordPresenceState {
+            enabled: self.settings.discord_rpc_enabled,
+            join_button: self.settings.discord_join_button,
+            app_id: self.settings.discord_app_id.clone(),
+            title: self.settings.discord_title.clone(),
+            description: self.settings.discord_description.clone(),
+            image: self.settings.discord_image.clone(),
+            room,
+        };
+        let _ = self.discord_tx.send(next);
     }
 
     pub async fn snapshot(&self) -> AppStateSnapshot {
@@ -289,8 +345,8 @@ impl InnerState {
         let located_dll = locate_wintun(custom_dll);
         let is_admin = is_elevated();
 
-        let (nic_mode, nic_note, network) = match &self.session {
-            ActiveSession::None => (NicMode::None, None, None),
+        let (nic_mode, nic_note, network, join_secret) = match &self.session {
+            ActiveSession::None => (NicMode::None, None, None, None),
             ActiveSession::Host(rt) => {
                 let lobby_info = rt.handle.lobby_info().await.ok();
                 let peers = rt.handle.connected_peers().await.unwrap_or_default();
@@ -304,6 +360,10 @@ impl InnerState {
                     .collect();
                 let blocklist = rt.handle.blocklist().await.unwrap_or_default();
                 let invite_ticket = rt.handle.invite_ticket().await.ok();
+                let discord_secret = invite_ticket
+                    .as_deref()
+                    .and_then(|raw| InviteTicket::decode(raw).ok())
+                    .and_then(|t| encode_discord_join_secret(&t));
                 let endpoints = rt
                     .handle
                     .endpoints()
@@ -329,7 +389,7 @@ impl InnerState {
                     ping_ms: Some(0),
                     disconnect_reason: None,
                 });
-                (rt.nic_mode, rt.nic_note.clone(), network)
+                (rt.nic_mode, rt.nic_note.clone(), network, discord_secret)
             }
             ActiveSession::Guest(rt) => {
                 let info = rt.handle.lobby_info();
@@ -340,6 +400,11 @@ impl InnerState {
                 } else {
                     info.lobby_id.clone()
                 };
+                let discord_secret = rt.invite_ticket.as_ref().and_then(|t| {
+                    let mut live_ticket = t.clone();
+                    live_ticket.has_password = info.has_password;
+                    encode_discord_join_secret(&live_ticket)
+                });
                 let network = ActiveNetworkView {
                     mode: "guest".into(),
                     is_connected: rt.handle.is_connected(),
@@ -355,9 +420,11 @@ impl InnerState {
                     ping_ms: rt.handle.ping_ms(),
                     disconnect_reason: rt.handle.disconnect_reason(),
                 };
-                (rt.nic_mode, rt.nic_note.clone(), Some(network))
+                (rt.nic_mode, rt.nic_note.clone(), Some(network), discord_secret)
             }
         };
+
+        self.publish_discord(network.as_ref(), join_secret);
 
         AppStateSnapshot {
             identity: IdentityView {

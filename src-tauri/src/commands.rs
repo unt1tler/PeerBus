@@ -1,8 +1,9 @@
+use crate::discord_rpc::decode_invite_code;
 use crate::state::{
     app_data_dir, is_elevated, ActiveSession, AppSettings, AppStateSnapshot, GuestRuntime,
     HostRuntime, NicMode, PeerBusState, RecentRoom,
 };
-use peerbus_node::{loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub, InviteTicket};
+use peerbus_node::{loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub};
 #[cfg(windows)]
 use peerbus_node::{locate_wintun_dll, WintunNic, WintunNicConfig};
 use peerbus_proto::{
@@ -67,6 +68,15 @@ pub async fn update_settings(
         "mica".into()
     };
     settings.toast_duration_ms = settings.toast_duration_ms.clamp(1500, 15000);
+    settings.discord_app_id = settings.discord_app_id.trim().chars().take(32).collect();
+    settings.discord_title = settings.discord_title.trim().chars().take(128).collect();
+    settings.discord_description = settings
+        .discord_description
+        .trim()
+        .chars()
+        .take(128)
+        .collect();
+    settings.discord_image = settings.discord_image.trim().chars().take(313).collect();
 
     #[cfg(target_os = "windows")]
     if let Some(window) = app.get_webview_window("main") {
@@ -286,7 +296,8 @@ pub async fn join_lobby(
     password: Option<String>,
     state: State<'_, PeerBusState>,
 ) -> Result<AppStateSnapshot, String> {
-    let ticket = InviteTicket::decode(&invite_code).map_err(|e| e.to_string())?;
+    let ticket = decode_invite_code(&invite_code)?;
+    let stored_invite = ticket.encode().ok().unwrap_or_else(|| invite_code.trim().to_owned());
     let mut guard = state.0.lock().await;
     guard.stop_active().await;
 
@@ -333,10 +344,10 @@ pub async fn join_lobby(
 
     guard.upsert_recent(
         RecentRoom {
-            lobby_id: ticket.lobby_id,
+            lobby_id: ticket.lobby_id.clone(),
             name: room_name.clone(),
             role: "guest".into(),
-            invite_ticket: Some(invite_code.trim().to_owned()),
+            invite_ticket: Some(stored_invite),
             last_used_at: 0,
             saved: false,
             max_players: None,
@@ -353,6 +364,7 @@ pub async fn join_lobby(
         nic_mode,
         nic_note,
         room_name,
+        invite_ticket: Some(ticket),
     });
 
     Ok(guard.snapshot().await)

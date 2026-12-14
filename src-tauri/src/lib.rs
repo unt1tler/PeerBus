@@ -1,4 +1,5 @@
 mod commands;
+mod discord_rpc;
 mod state;
 
 use state::PeerBusState;
@@ -9,15 +10,16 @@ pub fn run() {
     tauri::Builder::default()
         .manage(PeerBusState::load())
         .setup(|app| {
-            #[cfg(target_os = "windows")]
-            if let Some(window) = app.get_webview_window("main") {
-                let style = {
-                    let st = app.state::<PeerBusState>();
-                    let guard = st.0.blocking_lock();
-                    guard.settings.backdrop_style.clone()
-                };
-                apply_native_frosted_backdrop(&window, &style);
-            }
+            let discord_rx = {
+                let st = app.state::<PeerBusState>();
+                let guard = st.0.blocking_lock();
+                #[cfg(target_os = "windows")]
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_native_frosted_backdrop(&window, &guard.settings.backdrop_style);
+                }
+                guard.discord_tx.subscribe()
+            };
+            discord_rpc::spawn_discord_rpc_worker(app.handle().clone(), discord_rx);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -28,6 +30,7 @@ pub fn run() {
                     let state = handle.state::<PeerBusState>();
                     let mut guard = state.0.lock().await;
                     guard.stop_active().await;
+                    let _ = guard.discord_tx.send(Default::default());
                     drop(guard);
                     handle.exit(0);
                 });

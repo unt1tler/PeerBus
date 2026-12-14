@@ -2633,12 +2633,15 @@ dependencies = [
 name = "peerbus"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "hex",
  "peerbus-node",
  "peerbus-proto",
  "reqwest 0.12.28",
  "rfd",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tokio",

@@ -127,6 +127,7 @@ interface ConfirmModalProps {
   confirmLabel: string;
   danger?: boolean;
   withInput?: boolean;
+  inputType?: "text" | "password";
   placeholder?: string;
   onCancel: () => void;
   onConfirm: (value: string) => void;
@@ -139,6 +140,7 @@ export function ConfirmModal({
   confirmLabel,
   danger,
   withInput = false,
+  inputType = "text",
   placeholder = "Reason (optional)",
   onCancel,
   onConfirm,
@@ -188,7 +190,7 @@ export function ConfirmModal({
 
         {withInput && (
           <input
-            type="text"
+            type={inputType}
             autoFocus
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
