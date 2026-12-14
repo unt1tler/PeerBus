@@ -640,6 +640,71 @@ export default function App() {
     return network.peers.find((p) => p.peerId === focus.peerId) ?? null;
   }, [network, focus]);
 
+  const renderRoomRow = (room: RecentRoom) => {
+    const liveNet = liveByLobbyId.get(room.lobbyId);
+    const isLive = Boolean(liveNet);
+    const isSelected = Boolean(
+      liveNet &&
+        network?.lobbyInfo.lobbyId === room.lobbyId &&
+        nav === "active" &&
+        showCanvasPane,
+    );
+    return (
+      <div
+        key={room.lobbyId}
+        onClick={() => loadRecentRoom(room)}
+        onContextMenu={(e) => openRoomMenu(e, room)}
+        className={`group cursor-pointer px-3 py-2 rounded-[8px] transition-colors flex items-center justify-between gap-2 ${
+          isSelected ? "bg-white/[0.11]" : "hover:bg-white/[0.06]"
+        }`}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0">
+            {isLive && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  liveNet?.isConnected ? "bg-emerald-400" : "bg-zinc-500"
+                }`}
+              />
+            )}
+            <span className="text-[13px] text-zinc-100 truncate">{room.name}</span>
+          </div>
+          <div className="text-[11px] text-zinc-400 mt-0.5 flex items-center gap-1.5 truncate">
+            {liveNet ? (
+              <>
+                <span className={liveNet.isConnected ? "text-emerald-400" : "text-zinc-400"}>
+                  {liveNet.mode === "host"
+                    ? "Hosting"
+                    : liveNet.isConnected
+                      ? "Connected"
+                      : "Disconnected"}
+                </span>
+                <span>•</span>
+                <span className="font-mono truncate">{liveNet.virtualIp}</span>
+                <span>•</span>
+                <span>{liveNet.peers.length} online</span>
+              </>
+            ) : (
+              <span className="capitalize truncate">
+                {room.role} • {room.saved ? "Saved" : room.lobbyId}
+              </span>
+            )}
+          </div>
+        </div>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void runAction(() => api.removeRecentRoom(room.lobbyId));
+          }}
+          className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity shrink-0"
+          title="Remove"
+        >
+          <IconTrash className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
+
   const appWindow = getCurrentWindow();
 
   const listPaneTitle =
@@ -924,6 +989,20 @@ export default function App() {
                 </span>
               )}
             </button>
+
+            <button
+              onClick={() => openCanvas("settings", { kind: "settings", tab: currentSettingsTab })}
+              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
+                nav === "settings" && showCanvasPane
+                  ? "bg-white/[0.13] text-white"
+                  : "text-zinc-300/90 hover:bg-white/[0.06]"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <IconTuning className="w-[15px] h-[15px] shrink-0" />
+                <span>Settings</span>
+              </span>
+            </button>
           </nav>
 
           <div className="mt-4 px-5 flex items-center justify-between text-[11px] text-zinc-400/80">
@@ -938,19 +1017,6 @@ export default function App() {
           </div>
 
           <FadeScroll className="mt-1.5 px-3 space-y-1 flex-1 pb-2">
-            <button
-              onClick={() => openCanvas("settings", { kind: "settings", tab: currentSettingsTab })}
-              className={`w-full h-[29px] px-2.5 flex items-center justify-between rounded-[7px] text-[13px] transition-colors ${
-                nav === "settings" && showCanvasPane
-                  ? "bg-white/[0.13] text-white"
-                  : "text-zinc-300/90 hover:bg-white/[0.06]"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <IconTuning className="w-[15px] h-[15px] shrink-0" />
-                <span>Settings</span>
-              </span>
-            </button>
 
             {filteredHostedRooms.map((room) => {
               const liveNet = liveByLobbyId.get(room.lobbyId);
@@ -1197,33 +1263,7 @@ export default function App() {
                     No active or saved rooms. Use the sidebar to host or join.
                   </div>
                 ) : (
-                  filteredRecent.map((room) => (
-                    <div
-                      key={room.lobbyId}
-                      onClick={() => loadRecentRoom(room)}
-                      onContextMenu={(e) => openRoomMenu(e, room)}
-                      className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.06] transition-colors flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[13px] text-zinc-100 truncate">
-                          {room.name}
-                        </div>
-                        <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
-                          {room.role} • {room.lobbyId}
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void runAction(() => api.removeRecentRoom(room.lobbyId));
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity"
-                        title="Remove"
-                      >
-                        <IconTrash className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))
+                  filteredRecent.map(renderRoomRow)
                 )}
               </>
             )}
@@ -1235,33 +1275,7 @@ export default function App() {
                     No recent rooms yet.
                   </div>
                 ) : (
-                  filteredRecent.map((room) => (
-                    <div
-                      key={room.lobbyId}
-                      onClick={() => loadRecentRoom(room)}
-                      onContextMenu={(e) => openRoomMenu(e, room)}
-                      className="group cursor-pointer px-3 py-2 rounded-[8px] hover:bg-white/[0.07] transition-colors flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[13px] text-zinc-100 truncate">
-                          {room.name}
-                        </div>
-                        <div className="text-[11px] text-zinc-400 mt-0.5 capitalize">
-                          {room.role} • {room.lobbyId}
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void runAction(() => api.removeRecentRoom(room.lobbyId));
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity"
-                        title="Remove"
-                      >
-                        <IconTrash className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))
+                  filteredRecent.map(renderRoomRow)
                 )}
               </>
             )}
@@ -1395,7 +1409,7 @@ export default function App() {
             {windowControls}
           </header>
 
-          <FadeScroll className="flex-1 px-6 sm:px-9 pt-4 pb-10">
+          <FadeScroll className="flex-1 px-4 sm:px-8 pt-4 pb-10">
             <div
               key={focus.kind === "settings" ? `settings-${focus.tab}` : focus.kind}
               className={`${
@@ -1492,7 +1506,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="flex justify-end items-center gap-2 pt-1">
+                  <div className="flex flex-wrap justify-end items-center gap-2 pt-1">
                     <button
                       type="button"
                       disabled={busy}
@@ -1574,14 +1588,14 @@ export default function App() {
 
               {focus.kind === "room" && network && (
                 <div className="space-y-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight truncate">
                           {network.roomName}
                         </h1>
                         {network.lobbyInfo.locked && (
-                          <IconLock className="w-4 h-4 text-zinc-400" />
+                          <IconLock className="w-4 h-4 text-zinc-400 shrink-0" />
                         )}
                       </div>
                       <p className="text-[12px] text-zinc-400 mt-1 flex flex-wrap items-center gap-2">
@@ -1651,7 +1665,7 @@ export default function App() {
                   </div>
 
                   {!network.isConnected && (
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
                       <span>
                         Disconnected: {network.disconnectReason ?? "Connection closed"}
                       </span>
@@ -1885,13 +1899,13 @@ export default function App() {
                           {network.lobbyInfo.hasPassword ? "Protected" : "Open"}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                         <input
                           type="password"
                           value={newRoomPassword}
                           onChange={(e) => setNewRoomPassword(e.target.value)}
                           placeholder="New password"
-                          className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                          className="h-[30px] flex-1 min-w-[140px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                         <button
                           disabled={busy}
@@ -1984,7 +1998,7 @@ export default function App() {
                           ),
                         )
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Whitelist Only</div>
@@ -2005,13 +2019,13 @@ export default function App() {
 
                   <div className="space-y-2.5">
                     <div className="text-[11px] text-zinc-400">Whitelist</div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <input
                         type="text"
                         value={whitelistInput}
                         onChange={(e) => setWhitelistInput(e.target.value)}
                         placeholder="pb_..."
-                        className="flex-1 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                        className="flex-1 min-w-[140px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                       />
                       <button
                         disabled={busy}
@@ -2127,12 +2141,12 @@ export default function App() {
                         <div className="text-zinc-100">Display Name</div>
                         <div className="text-xs text-zinc-400">Visible to peers</div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
                         <input
                           type="text"
                           value={displayNameDraft}
                           onChange={(e) => setDisplayNameDraft(e.target.value)}
-                          className="h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                          className="h-[30px] flex-1 min-w-[130px] max-w-full px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
                           disabled={busy}
@@ -2214,13 +2228,13 @@ export default function App() {
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
                     <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="text-zinc-100">Wintun Driver</div>
-                        <div className="text-xs font-mono text-zinc-400 truncate max-w-[240px]">
+                        <div className="text-xs font-mono text-zinc-400 truncate">
                           {state.driver.wintunPath ?? "Not installed"}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           disabled={busy}
                           onClick={() => void runAction(api.pickWintunDll, "wintun-browse")}
@@ -2263,16 +2277,16 @@ export default function App() {
                     </div>
 
                     <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                      <div>
+                      <div className="min-w-[120px] flex-1">
                         <div className="text-zinc-100">Adapter Name</div>
                         <div className="text-xs text-zinc-400">Interface name in Windows</div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[160px] justify-end">
                         <input
                           type="text"
                           value={adapterNameDraft}
                           onChange={(e) => setAdapterNameDraft(e.target.value)}
-                          className="w-32 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
+                          className="flex-1 min-w-[100px] max-w-[150px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 focus:outline-none focus:border-white/25"
                         />
                         <button
                           disabled={busy}
@@ -2353,7 +2367,7 @@ export default function App() {
                           allowFirewallRule: !state.settings.allowFirewallRule,
                         })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Virtual Subnet Firewall Rule</div>
@@ -2386,7 +2400,7 @@ export default function App() {
                       onClick={() =>
                         void patchSettings({ upnpEnabled: !state.settings.upnpEnabled })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Auto UPnP Port Mapping</div>
@@ -2404,7 +2418,7 @@ export default function App() {
                       onClick={() =>
                         void patchSettings({ stunEnabled: !state.settings.stunEnabled })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">STUN Public IP</div>
@@ -2517,7 +2531,7 @@ export default function App() {
                       onClick={() =>
                         void patchSettings({ toastEnabled: !state.settings.toastEnabled })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Error Pill Notifications</div>
@@ -2603,8 +2617,8 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "discord" && (
                 <div className="space-y-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
                       <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                         Discord RPC
                       </h1>
@@ -2612,13 +2626,13 @@ export default function App() {
                         Show room activity on Discord and let friends join directly.
                       </p>
                     </div>
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e1d22] border border-white/[0.08] text-[11px] text-zinc-300 shrink-0">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e1d22] border border-white/[0.08] text-[11px] text-zinc-300 max-w-full min-w-0">
                       <span
-                        className={`w-1.5 h-1.5 rounded-full ${
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           state.discordStatus.connected ? "bg-emerald-400" : "bg-zinc-500"
                         }`}
                       />
-                      <span>{state.discordStatus.message}</span>
+                      <span className="truncate">{state.discordStatus.message}</span>
                     </div>
                   </div>
 
@@ -2629,7 +2643,7 @@ export default function App() {
                           discordRpcEnabled: !state.settings.discordRpcEnabled,
                         })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Enable Discord RPC</div>
@@ -2649,7 +2663,7 @@ export default function App() {
                           discordJoinButton: !state.settings.discordJoinButton,
                         })
                       }
-                      className="py-3 flex items-center justify-between cursor-pointer"
+                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Join Room Button</div>
@@ -2664,8 +2678,8 @@ export default function App() {
                     </div>
 
                     <div className="py-3 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-[110px]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                        <div className="flex-1 min-w-[130px]">
                           <div className="text-zinc-100">Title</div>
                           <div className="text-xs text-zinc-400">Top presence line</div>
                         </div>
@@ -2674,12 +2688,12 @@ export default function App() {
                           value={discordTitleDraft}
                           onChange={(e) => setDiscordTitleDraft(e.target.value)}
                           placeholder="Hosting in PeerBus"
-                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                          className="w-full max-w-full flex-1 basis-[210px] min-w-[160px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-[110px]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                        <div className="flex-1 min-w-[130px]">
                           <div className="text-zinc-100">Description</div>
                           <div className="text-xs text-zinc-400">Second presence line</div>
                         </div>
@@ -2688,12 +2702,12 @@ export default function App() {
                           value={discordDescDraft}
                           onChange={(e) => setDiscordDescDraft(e.target.value)}
                           placeholder="Private virtual LAN"
-                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                          className="w-full max-w-full flex-1 basis-[210px] min-w-[160px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-[110px]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                        <div className="flex-1 min-w-[130px]">
                           <div className="text-zinc-100">Image</div>
                           <div className="text-xs text-zinc-400">Image URL or asset key</div>
                         </div>
@@ -2702,12 +2716,12 @@ export default function App() {
                           value={discordImageDraft}
                           onChange={(e) => setDiscordImageDraft(e.target.value)}
                           placeholder="https://... or asset key"
-                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                          className="w-full max-w-full flex-1 basis-[210px] min-w-[160px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-[110px]">
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                        <div className="flex-1 min-w-[130px]">
                           <div className="text-zinc-100">Discord App ID</div>
                           <div className="text-xs text-zinc-400">
                             Client ID from Discord Developer Portal
@@ -2718,7 +2732,7 @@ export default function App() {
                           value={discordAppIdDraft}
                           onChange={(e) => setDiscordAppIdDraft(e.target.value)}
                           placeholder="Paste PeerBus Discord App ID"
-                          className="w-60 h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
+                          className="w-full max-w-full flex-1 basis-[210px] min-w-[160px] h-[30px] px-3 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-white/25"
                         />
                       </div>
 

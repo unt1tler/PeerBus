@@ -691,3 +691,245 @@ fn unix_now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peerbus_node::{
+        build_test_ipv4_udp_packet, loopback_nic, GuestConfig, GuestNode, HostConfig, HostHub,
+        InviteTicket,
+    };
+    use peerbus_proto::lobby::LobbyVisibility;
+    use std::net::Ipv4Addr;
+    use std::time::Duration;
+    use tokio::sync::watch;
+
+    fn test_inner_state(temp_dir: &Path) -> InnerState {
+        let settings = AppSettings {
+            stun_enabled: false,
+            upnp_enabled: false,
+            bind_port: 48777,
+            ..Default::default()
+        };
+        let (discord_tx, _) = watch::channel(DiscordPresenceState::default());
+        let discord_status = Arc::new(StdMutex::new(DiscordRpcStatus::default()));
+        InnerState {
+            config_path: temp_dir.join("config.json"),
+            identity: PeerIdentity::generate("HostOwner"),
+            settings,
+            recent_rooms: Vec::new(),
+            sessions: Vec::new(),
+            discord_tx,
+            discord_status,
+        }
+    }
+
+    #[tokio::test]
+    async fn app_multi_live_rooms_p2p_lan_controls_and_selective_stop() {
+        let temp = std::env::temp_dir().join(format!("peerbus-e2e-{}", unix_now()));
+        let _ = fs::create_dir_all(&temp);
+        let mut inner = test_inner_state(&temp);
+
+        let oct_a = inner.next_subnet_octet();
+        let nic_name_a = inner.next_adapter_name();
+        let port_a = inner.next_bind_port();
+        assert_eq!(oct_a, 88);
+        assert_eq!(nic_name_a, "PeerBus");
+        assert_eq!(port_a, 48777);
+
+        let (ha_tun, mut ha_nic) = loopback_nic(64);
+        let host_a = HostHub::start(
+            inner.identity.clone(),
+            HostConfig {
+                lobby_id: "room-alpha".into(),
+                name: "Alpha LAN".into(),
+                game: None,
+                tags: vec![],
+                visibility: LobbyVisibility::Private,
+                password: Some("alpha123".into()),
+                max_players: 8,
+                bind_addr: format!("127.0.0.1:{port_a}").parse().unwrap(),
+                subnet_prefix: [100, oct_a],
+                enable_stun: false,
+                enable_upnp: false,
+            },
+            ha_tun,
+        )
+        .await
+        .unwrap();
+        let bound_port_a = host_a.local_addr().port();
+
+        inner.sessions.push(ActiveSession::Host(HostRuntime {
+            lobby_id: "room-alpha".into(),
+            room_name: "Alpha LAN".into(),
+            subnet_octet: oct_a,
+            adapter_name: nic_name_a,
+            bind_port: bound_port_a,
+            handle: host_a,
+            #[cfg(windows)]
+            nic: None,
+            _fallback_nic: None,
+            nic_mode: NicMode::Userspace,
+            nic_note: None,
+        }));
+
+        let oct_b = inner.next_subnet_octet();
+        let nic_name_b = inner.next_adapter_name();
+        let port_b = inner.next_bind_port();
+        assert_eq!(oct_b, 89);
+        assert_eq!(nic_name_b, "PeerBus 2");
+        assert_eq!(port_b, 0);
+
+        let (hb_tun, mut hb_nic) = loopback_nic(64);
+        let host_b = HostHub::start(
+            inner.identity.clone(),
+            HostConfig {
+                lobby_id: "room-beta".into(),
+                name: "Beta LAN".into(),
+                game: None,
+                tags: vec![],
+                visibility: LobbyVisibility::Private,
+                password: None,
+                max_players: 8,
+                bind_addr: format!("127.0.0.1:{port_b}").parse().unwrap(),
+                subnet_prefix: [100, oct_b],
+                enable_stun: false,
+                enable_upnp: false,
+            },
+            hb_tun,
+        )
+        .await
+        .unwrap();
+
+        inner.sessions.push(ActiveSession::Host(HostRuntime {
+            lobby_id: "room-beta".into(),
+            room_name: "Beta LAN".into(),
+            subnet_octet: oct_b,
+            adapter_name: nic_name_b,
+            bind_port: host_b.local_addr().port(),
+            handle: host_b,
+            #[cfg(windows)]
+            nic: None,
+            _fallback_nic: None,
+            nic_mode: NicMode::Userspace,
+            nic_note: None,
+        }));
+
+        let snap = inner.snapshot().await;
+        assert_eq!(snap.networks.len(), 2);
+        assert_eq!(snap.networks[0].virtual_ip, Ipv4Addr::new(100, 88, 0, 1));
+        assert_eq!(snap.networks[1].virtual_ip, Ipv4Addr::new(100, 89, 0, 1));
+
+        let ticket_a = InviteTicket::decode(snap.networks[0].invite_ticket.as_ref().unwrap()).unwrap();
+        let ticket_b = InviteTicket::decode(snap.networks[1].invite_ticket.as_ref().unwrap()).unwrap();
+
+        let (bad_tun, _bad_nic) = loopback_nic(16);
+        assert!(GuestNode::connect(
+            PeerIdentity::generate("WrongPass"),
+            GuestConfig::from_invite(ticket_a.clone(), Some("wrong".into())),
+            bad_tun,
+        )
+        .await
+        .is_err());
+
+        let guest_a_id = PeerIdentity::generate("GuestA");
+        let (ga_tun, mut ga_nic) = loopback_nic(64);
+        let guest_a = GuestNode::connect(
+            guest_a_id.clone(),
+            GuestConfig::from_invite(ticket_a.clone(), Some("alpha123".into())),
+            ga_tun,
+        )
+        .await
+        .unwrap();
+        assert_eq!(guest_a.assigned_ip(), Ipv4Addr::new(100, 88, 0, 2));
+
+        let guest_b_id = PeerIdentity::generate("GuestB");
+        let (gb_tun, mut gb_nic) = loopback_nic(64);
+        let guest_b = GuestNode::connect(
+            guest_b_id.clone(),
+            GuestConfig::from_invite(ticket_b, None),
+            gb_tun,
+        )
+        .await
+        .unwrap();
+        assert_eq!(guest_b.assigned_ip(), Ipv4Addr::new(100, 89, 0, 2));
+
+        let udp_a = build_test_ipv4_udp_packet(
+            guest_a.assigned_ip(),
+            Ipv4Addr::new(100, 88, 0, 1),
+            27015,
+            27015,
+            b"lan-hello-a",
+        );
+        ga_nic.send_packet(udp_a.clone()).await.unwrap();
+        let got_a = tokio::time::timeout(Duration::from_secs(2), ha_nic.recv_packet())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got_a, udp_a);
+
+        let bcast_b = build_test_ipv4_udp_packet(
+            Ipv4Addr::new(100, 89, 0, 1),
+            Ipv4Addr::new(100, 89, 0, 255),
+            27016,
+            27016,
+            b"lan-bcast-b",
+        );
+        hb_nic.send_packet(bcast_b.clone()).await.unwrap();
+        let got_b = tokio::time::timeout(Duration::from_secs(2), gb_nic.recv_packet())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got_b, bcast_b);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(60), ga_nic.recv_packet())
+                .await
+                .is_err()
+        );
+
+        let host_a_rt = inner.find_host(Some("room-alpha")).unwrap();
+        host_a_rt.handle.set_locked(true).await.unwrap();
+        let (lk_tun, _lk_nic) = loopback_nic(16);
+        assert!(GuestNode::connect(
+            PeerIdentity::generate("LockedOut"),
+            GuestConfig::from_invite(ticket_a.clone(), Some("alpha123".into())),
+            lk_tun,
+        )
+        .await
+        .is_err());
+
+        host_a_rt.handle.set_locked(false).await.unwrap();
+        assert!(host_a_rt
+            .handle
+            .kick_peer(guest_a_id.peer_id.clone(), "test kick")
+            .await
+            .unwrap());
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(!guest_a.is_connected());
+
+        assert!(inner.stop_session("room-alpha").await);
+        assert_eq!(inner.sessions.len(), 1);
+        assert!(inner.find_host(Some("room-alpha")).is_err());
+        assert!(inner.find_host(Some("room-beta")).is_ok());
+
+        let udp_b = build_test_ipv4_udp_packet(
+            guest_b.assigned_ip(),
+            Ipv4Addr::new(100, 89, 0, 1),
+            28000,
+            28001,
+            b"still-alive-b",
+        );
+        gb_nic.send_packet(udp_b.clone()).await.unwrap();
+        let got_b2 = tokio::time::timeout(Duration::from_secs(2), hb_nic.recv_packet())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got_b2, udp_b);
+
+        guest_a.disconnect().await;
+        guest_b.disconnect().await;
+        inner.stop_all().await;
+        assert!(inner.sessions.is_empty());
+        let _ = fs::remove_dir_all(&temp);
+    }
+}
