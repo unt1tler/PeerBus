@@ -74,12 +74,6 @@ const MAX_PEERS_OPTIONS = [
   { value: 64, label: "64 peers" },
 ];
 
-const BACKDROP_OPTIONS = [
-  { value: "acrylic", label: "Frosted Acrylic" },
-  { value: "blur", label: "Smooth Blur" },
-  { value: "mica", label: "Windows Mica" },
-];
-
 const TOAST_DURATION_OPTIONS = [
   { value: 2000, label: "2 seconds" },
   { value: 3500, label: "3.5 seconds" },
@@ -91,7 +85,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; subtitle: string }[] = [
   { id: "identity", label: "Identity", subtitle: "Name, Peer ID, cryptographic keys" },
   { id: "driver", label: "Adapter & Driver", subtitle: "Wintun DLL, adapter metric, firewall" },
   { id: "network", label: "Network & NAT", subtitle: "UPnP, STUN, UDP port, defaults" },
-  { id: "appearance", label: "Appearance & Toasts", subtitle: "Backdrop blur, notifications" },
+  { id: "appearance", label: "Appearance & Toasts", subtitle: "Error notifications, saved history" },
   { id: "discord", label: "Discord RPC", subtitle: "Join button, title, description, image" },
 ];
 
@@ -510,7 +504,7 @@ export default function App() {
           hostWhitelistOnly,
           hostEditingLobbyId,
         ),
-      "host",
+      hostEditingLobbyId ? `host-${hostEditingLobbyId}` : "host",
     );
     const created = next?.networks[next.networks.length - 1] ?? next?.network;
     if (created) {
@@ -642,7 +636,7 @@ export default function App() {
 
   const renderRoomRow = (room: RecentRoom) => {
     const liveNet = liveByLobbyId.get(room.lobbyId);
-    const isLive = Boolean(liveNet);
+    const isStarting = pendingKey === `host-${room.lobbyId}`;
     const isSelected = Boolean(
       liveNet &&
         network?.lobbyInfo.lobbyId === room.lobbyId &&
@@ -659,16 +653,7 @@ export default function App() {
         }`}
       >
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 min-w-0">
-            {isLive && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  liveNet?.isConnected ? "bg-emerald-400" : "bg-zinc-500"
-                }`}
-              />
-            )}
-            <span className="text-[13px] text-zinc-100 truncate">{room.name}</span>
-          </div>
+          <div className="text-[13px] text-zinc-100 truncate">{room.name}</div>
           <div className="text-[11px] text-zinc-400 mt-0.5 flex items-center gap-1.5 truncate">
             {liveNet ? (
               <>
@@ -691,16 +676,22 @@ export default function App() {
             )}
           </div>
         </div>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            void runAction(() => api.removeRecentRoom(room.lobbyId));
-          }}
-          className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity shrink-0"
-          title="Remove"
-        >
-          <IconTrash className="w-3.5 h-3.5" />
-        </button>
+        {isStarting ? (
+          <span className="text-zinc-300 shrink-0 flex items-center">
+            <BtnSpinner />
+          </span>
+        ) : (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void runAction(() => api.removeRecentRoom(room.lobbyId));
+            }}
+            className="opacity-0 group-hover:opacity-100 p-1 text-zinc-400 hover:text-zinc-100 transition-opacity shrink-0"
+            title="Remove"
+          >
+            <IconTrash className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     );
   };
@@ -807,7 +798,7 @@ export default function App() {
                   room.whitelistOnly ?? false,
                   room.lobbyId,
                 ),
-              "host",
+              `host-${room.lobbyId}`,
             );
             const created = next?.networks[next.networks.length - 1] ?? next?.network;
             if (created) {
@@ -1021,6 +1012,7 @@ export default function App() {
             {filteredHostedRooms.map((room) => {
               const liveNet = liveByLobbyId.get(room.lobbyId);
               const isLive = liveNet?.mode === "host";
+              const isStarting = pendingKey === `host-${room.lobbyId}`;
               const isSelected = Boolean(
                 isLive &&
                   network?.lobbyInfo.lobbyId === room.lobbyId &&
@@ -1046,7 +1038,11 @@ export default function App() {
                     />
                     <span className="truncate">{room.name}</span>
                   </span>
-                  {isLive && liveNet ? (
+                  {isStarting ? (
+                    <span className="text-zinc-300 shrink-0 flex items-center">
+                      <BtnSpinner />
+                    </span>
+                  ) : isLive && liveNet ? (
                     <span className="text-[11px] font-mono text-emerald-400 shrink-0">
                       {liveNet.peers.length}
                     </span>
@@ -1409,7 +1405,7 @@ export default function App() {
             {windowControls}
           </header>
 
-          <FadeScroll className="flex-1 px-4 sm:px-8 pt-4 pb-10">
+          <FadeScroll className="flex-1 pt-4 pb-10">
             <div
               key={focus.kind === "settings" ? `settings-${focus.tab}` : focus.kind}
               className={`${
@@ -1418,10 +1414,10 @@ export default function App() {
                   : focus.kind === "room"
                     ? "panel-stage-in"
                     : "panel-enter"
-              } w-full max-w-[520px] space-y-5`}
+              } w-full space-y-5`}
             >
               {focus.kind === "host" && (
-                <form onSubmit={handleHost} className="space-y-4">
+                <form onSubmit={handleHost} className="px-5 sm:px-8 max-w-[560px] space-y-4">
                   <div>
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Host a Room
@@ -1530,15 +1526,21 @@ export default function App() {
                       disabled={busy}
                       className="h-[30px] px-4 rounded-[7px] bg-zinc-100 hover:bg-white text-zinc-950 text-[12px] inline-flex items-center gap-1.5 disabled:opacity-60 active:scale-[0.98] transition-all"
                     >
-                      {pendingKey === "host" && <BtnSpinner />}
-                      <span>{pendingKey === "host" ? "Starting..." : "Create Room"}</span>
+                      {Boolean(
+                        pendingKey && (pendingKey === "host" || pendingKey.startsWith("host-")),
+                      ) && <BtnSpinner />}
+                      <span>
+                        {pendingKey && (pendingKey === "host" || pendingKey.startsWith("host-"))
+                          ? "Starting..."
+                          : "Create Room"}
+                      </span>
                     </button>
                   </div>
                 </form>
               )}
 
               {focus.kind === "join" && (
-                <form onSubmit={handleJoin} className="space-y-4">
+                <form onSubmit={handleJoin} className="px-5 sm:px-8 max-w-[560px] space-y-4">
                   <div>
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Join a Room
@@ -1588,7 +1590,7 @@ export default function App() {
 
               {focus.kind === "room" && network && (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="px-5 sm:px-8 flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0">
                         <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight truncate">
@@ -1665,7 +1667,7 @@ export default function App() {
                   </div>
 
                   {!network.isConnected && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
+                    <div className="mx-5 sm:mx-8 flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[7px] bg-[#452227] border border-[#6e343c] text-xs text-[#f8d7da]">
                       <span>
                         Disconnected: {network.disconnectReason ?? "Connection closed"}
                       </span>
@@ -1681,7 +1683,7 @@ export default function App() {
                   )}
 
                   {state?.driver.nicMode === "userspace" && state.driver.nicNote && (
-                    <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
+                    <div className="mx-5 sm:mx-8 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 rounded-[7px] bg-[#1e1d22] border border-white/[0.08] text-xs text-zinc-300">
                       <span>{state.driver.nicNote}</span>
                       {!state.driver.wintunFound ? (
                         <button
@@ -1705,7 +1707,7 @@ export default function App() {
                   )}
 
                   {isHost && network.inviteTicket && (
-                    <div className="space-y-1.5">
+                    <div className="px-5 sm:px-8 max-w-[580px] space-y-1.5">
                       <div className="text-[11px] text-zinc-400">Invite Code</div>
                       <div className="flex items-center gap-2">
                         <div className="flex-1 min-w-0 h-[30px] px-3 flex items-center rounded-[7px] bg-[#1e1d22] border border-white/[0.08] overflow-hidden">
@@ -1742,7 +1744,7 @@ export default function App() {
                   )}
 
                   {isHost && network.endpoints.length > 0 && (
-                    <div className="space-y-1">
+                    <div className="px-5 sm:px-8 space-y-1">
                       <div className="text-[11px] text-zinc-400">Listening Endpoints</div>
                       <div className="flex flex-wrap gap-1.5">
                         {network.endpoints.map((ep) => (
@@ -1763,7 +1765,7 @@ export default function App() {
                   )}
 
                   <div className="space-y-1.5">
-                    <div className="text-[11px] text-zinc-400">Online Peers</div>
+                    <div className="px-5 sm:px-8 text-[11px] text-zinc-400">Online Peers</div>
                     <div className="divide-y divide-white/[0.06]">
                       {network.peers.map((peer) => (
                         <div
@@ -1772,7 +1774,7 @@ export default function App() {
                             openCanvas("active", { kind: "peer", peerId: peer.peerId })
                           }
                           onContextMenu={(e) => openPeerMenu(e, peer)}
-                          className="py-2 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] px-1 rounded transition-colors"
+                          className="px-5 sm:px-8 py-2.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
@@ -1798,7 +1800,7 @@ export default function App() {
 
               {focus.kind === "peer" && selectedPeer && network && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       {selectedPeer.displayName}
                     </h1>
@@ -1809,7 +1811,7 @@ export default function App() {
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                    <div className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="px-5 sm:px-8 py-2.5 flex items-center justify-between gap-2">
                       <span className="text-zinc-400">Virtual IP</span>
                       <button
                         onClick={() => copyText("peer-vip", selectedPeer.virtualIp)}
@@ -1824,7 +1826,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="px-5 sm:px-8 py-2.5 flex items-center justify-between gap-2">
                       <span className="text-zinc-400 shrink-0">Peer ID</span>
                       <button
                         onClick={() => copyText("peer-pid", selectedPeer.peerId)}
@@ -1839,14 +1841,14 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="py-2.5 flex items-center justify-between">
+                    <div className="px-5 sm:px-8 py-2.5 flex items-center justify-between">
                       <span className="text-zinc-400">Latency</span>
                       <span className="font-mono text-zinc-200">
                         {selectedPeer.pingMs != null ? `${selectedPeer.pingMs} ms` : "—"}
                       </span>
                     </div>
 
-                    <div className="py-2.5 flex items-center justify-between">
+                    <div className="px-5 sm:px-8 py-2.5 flex items-center justify-between">
                       <span className="text-zinc-400">Traffic</span>
                       <span className="font-mono text-zinc-300">
                         {formatBytes(selectedPeer.rxBytes)} down •{" "}
@@ -1856,7 +1858,7 @@ export default function App() {
                   </div>
 
                   {isHost && !selectedPeer.isHost && (
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="px-5 sm:px-8 flex items-center gap-2 pt-1">
                       <button
                         onClick={() =>
                           setModalPrompt({ kind: "kick", peer: selectedPeer })
@@ -1882,7 +1884,7 @@ export default function App() {
 
               {focus.kind === "controls" && isHost && network && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Room Controls
                     </h1>
@@ -1892,7 +1894,7 @@ export default function App() {
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Password</div>
                         <div className="text-xs text-zinc-400">
@@ -1953,7 +1955,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex items-center justify-between">
+                    <div className="px-5 sm:px-8 py-3 flex items-center justify-between">
                       <div>
                         <div className="text-zinc-100">Lock Room</div>
                         <div className="text-xs text-zinc-400">Stop new joins</div>
@@ -1998,7 +2000,7 @@ export default function App() {
                           ),
                         )
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Whitelist Only</div>
@@ -2017,7 +2019,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="space-y-2.5">
+                  <div className="px-5 sm:px-8 max-w-[580px] space-y-2.5">
                     <div className="text-[11px] text-zinc-400">Whitelist</div>
                     <div className="flex flex-wrap gap-2">
                       <input
@@ -2082,7 +2084,7 @@ export default function App() {
                     ))}
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="px-5 sm:px-8 max-w-[580px] space-y-2">
                     <div className="text-[11px] text-zinc-400">Blocked</div>
                     {network.blocklist.length === 0 ? (
                       <div className="text-xs text-zinc-500">No blocked peers.</div>
@@ -2126,7 +2128,7 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "identity" && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Identity
                     </h1>
@@ -2136,7 +2138,7 @@ export default function App() {
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Display Name</div>
                         <div className="text-xs text-zinc-400">Visible to peers</div>
@@ -2172,7 +2174,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-zinc-100">Peer ID</div>
                         <div className="text-xs font-mono text-zinc-400 truncate">
@@ -2197,7 +2199,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Regenerate Peer ID</div>
                         <div className="text-xs text-zinc-400">
@@ -2217,7 +2219,7 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "driver" && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Adapter & Driver
                     </h1>
@@ -2227,7 +2229,7 @@ export default function App() {
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-zinc-100">Wintun Driver</div>
                         <div className="text-xs font-mono text-zinc-400 truncate">
@@ -2258,7 +2260,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Administrator Access</div>
                         <div className="text-xs text-zinc-400">
@@ -2276,7 +2278,7 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-[120px] flex-1">
                         <div className="text-zinc-100">Adapter Name</div>
                         <div className="text-xs text-zinc-400">Interface name in Windows</div>
@@ -2314,7 +2316,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Interface Metric</div>
                         <div className="text-xs text-zinc-400">
@@ -2367,7 +2369,7 @@ export default function App() {
                           allowFirewallRule: !state.settings.allowFirewallRule,
                         })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Virtual Subnet Firewall Rule</div>
@@ -2386,7 +2388,7 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "network" && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Network & NAT
                     </h1>
@@ -2400,7 +2402,7 @@ export default function App() {
                       onClick={() =>
                         void patchSettings({ upnpEnabled: !state.settings.upnpEnabled })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Auto UPnP Port Mapping</div>
@@ -2418,7 +2420,7 @@ export default function App() {
                       onClick={() =>
                         void patchSettings({ stunEnabled: !state.settings.stunEnabled })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">STUN Public IP</div>
@@ -2432,7 +2434,7 @@ export default function App() {
                       />
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">UDP Host Port</div>
                         <div className="text-xs text-zinc-400">0 = Automatic</div>
@@ -2477,7 +2479,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Default Max Peers</div>
                         <div className="text-xs text-zinc-400">
@@ -2501,37 +2503,21 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "appearance" && (
                 <div className="space-y-5">
-                  <div>
+                  <div className="px-5 sm:px-8">
                     <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                       Appearance & Toasts
                     </h1>
                     <p className="text-[12px] text-zinc-400 mt-1">
-                      Window glass style, error notifications, and saved room history.
+                      Configure error pill notifications and saved room history.
                     </p>
                   </div>
 
                   <div className="divide-y divide-white/[0.06] text-[12.5px]">
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="text-zinc-100">Sidebar Backdrop</div>
-                        <div className="text-xs text-zinc-400">
-                          Frosted Acrylic, Smooth Blur, or Windows Mica
-                        </div>
-                      </div>
-                      <div className="w-40">
-                        <CustomSelect
-                          value={state.settings.backdropStyle}
-                          options={BACKDROP_OPTIONS}
-                          onChange={(val) => void patchSettings({ backdropStyle: val })}
-                        />
-                      </div>
-                    </div>
-
                     <div
                       onClick={() =>
                         void patchSettings({ toastEnabled: !state.settings.toastEnabled })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Error Pill Notifications</div>
@@ -2545,7 +2531,7 @@ export default function App() {
                       />
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Toast Auto-Dismiss</div>
                         <div className="text-xs text-zinc-400">
@@ -2561,7 +2547,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Preview Toast</div>
                         <div className="text-xs text-zinc-400">
@@ -2583,7 +2569,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="text-zinc-100">Recent Rooms</div>
                         <div className="text-xs text-zinc-400">
@@ -2617,7 +2603,7 @@ export default function App() {
 
               {focus.kind === "settings" && state && focus.tab === "discord" && (
                 <div className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="px-5 sm:px-8 flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <h1 className="text-[22px] font-medium tracking-[-0.02em] text-zinc-100 leading-tight">
                         Discord RPC
@@ -2643,7 +2629,7 @@ export default function App() {
                           discordRpcEnabled: !state.settings.discordRpcEnabled,
                         })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Enable Discord RPC</div>
@@ -2663,7 +2649,7 @@ export default function App() {
                           discordJoinButton: !state.settings.discordJoinButton,
                         })
                       }
-                      className="py-3 flex items-center justify-between gap-3 cursor-pointer"
+                      className="px-5 sm:px-8 py-3 flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div>
                         <div className="text-zinc-100">Join Room Button</div>
@@ -2677,7 +2663,7 @@ export default function App() {
                       />
                     </div>
 
-                    <div className="py-3 space-y-3">
+                    <div className="px-5 sm:px-8 py-3 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
                         <div className="flex-1 min-w-[130px]">
                           <div className="text-zinc-100">Title</div>
